@@ -1,4 +1,5 @@
 import { useCurrentUser } from 'vuefire'
+import type { AiCallUsage } from '#shared/types/aiUsage'
 import type { MacroEstimate } from '#shared/types/macroEstimate'
 
 /** Premier nombre fini parmi les clés possibles (nombre ou chaîne numérique). */
@@ -31,7 +32,9 @@ const parseEstimate = (response: unknown): MacroEstimate | null => {
   const lipides = readNumber(record, ['lipides', 'fat', 'fats'])
   if (kcal === null || proteines === null || glucides === null || lipides === null) return null
   const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+  const usage = record.usage && typeof record.usage === 'object' ? record.usage as AiCallUsage : undefined
   return {
+    usage,
     description: text(record.description),
     longDescription: text(record.longDescription),
     kcal,
@@ -48,6 +51,7 @@ const parseEstimate = (response: unknown): MacroEstimate | null => {
  */
 export const useMealEstimate = () => {
   const user = useCurrentUser()
+  const aiUsageLog = useAiUsageLog()
   const photo = usePhotoDraft()
   const description = ref('')
 
@@ -65,6 +69,8 @@ export const useMealEstimate = () => {
     estimating.value = true
     error.value = undefined
     estimate.value = null
+    const startedAt = Date.now()
+    const photos = photo.blob.value ? 1 : 0
     try {
       const body = new FormData()
       if (photo.blob.value) body.append('photo', photo.blob.value, 'repas.jpg')
@@ -85,6 +91,7 @@ export const useMealEstimate = () => {
           : 'La réponse de l\'estimation est illisible. Réessayez.'
         return null
       }
+      aiUsageLog.logCall('estimate-macros', parsed.usage, photos, startedAt)
       estimate.value = parsed
       return parsed
     } catch (cause) {

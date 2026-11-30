@@ -16,10 +16,12 @@ export function useCatalogRights() {
 
   const userDoc = useDocument<UserDoc>(() => (user.value ? doc(db, 'users', user.value.uid) : null))
   const isAdmin = computed(() => userDoc.value?.admin === true)
+  /** Le document `users` est lu : `isAdmin` est définitif (et plus seulement « pas encore admin »). */
+  const rightsLoaded = computed(() => !!user.value && !userDoc.pending.value)
 
   /** Le compte connecté peut modifier ou supprimer cette recette ou cet ingrédient. */
   const canEdit = (item: { owner?: string | null }) =>
     isAdmin.value || (!!item.owner && item.owner === user.value?.uid)
 
-  return { isAdmin, canEdit }
+  return { isAdmin, rightsLoaded, canEdit }
 }

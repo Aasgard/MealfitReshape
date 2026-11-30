@@ -107,10 +107,13 @@ export default defineEventHandler(async (event): Promise<MacroEstimate> => {
     if (response.stop_reason === 'refusal' || !response.parsed_output) {
       throw createError({ statusCode: 502, message: 'Claude n\'a pas pu estimer ce repas.' })
     }
+    // Consommation renvoyée avec l'estimation : le navigateur l'enregistre dans `aiUsage`.
+    const usage = aiCallUsage(response.model, response.usage)
 
     const { description: label, longDescription, kcal, proteines, glucides, lipides } = response.parsed_output
     const round = (n: number) => Math.max(0, Math.round(n))
     return {
+      usage,
       description: label.trim(),
       longDescription: longDescription.trim(),
       kcal: round(kcal),

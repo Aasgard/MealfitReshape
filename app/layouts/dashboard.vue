@@ -116,18 +116,37 @@ const links = [{
 //   target: '_blank'
 // }] satisfies NavigationMenuItem[]
 
+/**
+ * Groupe réservé aux admins, en dernier. Masquage d'interface seulement : la page vérifie le rôle côté serveur.
+ */
+const adminGroup = {
+  label: 'Administration',
+  icon: 'i-lucide-shield',
+  defaultOpen: true,
+  children: [{
+    label: 'Consommation IA',
+    icon: 'i-lucide-sparkles',
+    to: '/dashboard/consommation-ia',
+  }],
+}
+
+const { isAdmin } = useCatalogRights()
+const visibleLinks = computed(() => (isAdmin.value ? [...links, adminGroup] : links))
+
 /** Titres de groupe (entrées avec sous-menu) en gras ; leurs sous-entrées gardent la graisse normale. */
-const navItems = links.map(item => ('children' in item ? { ...item, ui: { linkLabel: 'font-semibold' } } : item))
+const navItems = computed(() =>
+  visibleLinks.value.map(item => ('children' in item ? { ...item, ui: { linkLabel: 'font-semibold' } } : item)),
+)
 
 // Tiroir mobile (sous lg) : les entrées sans groupe en lignes, chaque groupe en grille de tuiles à 3 colonnes.
 const TILE_COLUMNS = 3
 const mobileTopLinks = links.filter(item => !('children' in item))
-const mobileGroups = links.filter(item => 'children' in item).map(group => ({
+const mobileGroups = computed(() => visibleLinks.value.filter(item => 'children' in item).map(group => ({
   label: group.label,
   children: group.children,
   // Cases vides qui complètent la dernière rangée : la grille garde ses filets et des tuiles de même largeur.
   fillers: (TILE_COLUMNS - (group.children.length % TILE_COLUMNS)) % TILE_COLUMNS,
-}))
+})))
 
 const route = useRoute()
 /** L'accueil n'est actif que sur sa propre page ; les autres entrées le restent sur leurs sous-pages (ex. une séance). */

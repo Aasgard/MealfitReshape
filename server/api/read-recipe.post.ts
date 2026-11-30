@@ -317,6 +317,8 @@ export default defineEventHandler(async (event): Promise<RecipeReading> => {
     if (!output.isRecipe) {
       throw createError({ statusCode: 422, message: 'Aucune recette lisible sur ces photos. Cadrez la page entière, bien à plat et éclairée.' })
     }
+    // Consommation renvoyée avec la recette : le navigateur l'enregistre dans `aiUsage`.
+    const usage = aiCallUsage(response.model, response.usage)
 
     const catalogById = new Map(catalog.map(i => [i.id, i]))
     const categoryIds = new Set(categories.map(c => c.id))
@@ -334,6 +336,7 @@ export default defineEventHandler(async (event): Promise<RecipeReading> => {
         .filter(line => line.text.trim())
         .map(line => normalizeLine(line, catalogById, categoryIds)),
       dishImage: normalizeDishImage(output.dishImage, photos.length),
+      usage,
     }
   } catch (error) {
     if (error instanceof Anthropic.RateLimitError) {

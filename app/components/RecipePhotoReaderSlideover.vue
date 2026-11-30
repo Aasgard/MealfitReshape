@@ -25,6 +25,7 @@ const open = defineModel<boolean>('open', { default: false })
 useOverlayBackClose(open)
 
 const user = useCurrentUser()
+const aiUsageLog = useAiUsageLog()
 const categoriesStore = useIngredientCategoriesStore()
 /** Livres de cuisine, envoyés à Claude pour reconnaître celui d'où vient la page. */
 const { books } = useBooks()
@@ -137,6 +138,7 @@ async function read() {
   readError.value = null
   abortController = new AbortController()
   const sources = [...pages.value]
+  const startedAt = Date.now()
   try {
     const body = new FormData()
     sources.forEach((page, index) => body.append('photo', page.blob, `page-${index + 1}.jpg`))
@@ -150,6 +152,7 @@ async function read() {
       headers: { Authorization: `Bearer ${await user.value.getIdToken()}` },
       signal: abortController.signal,
     })
+    aiUsageLog.logCall('read-recipe', result.usage, sources.length, startedAt)
 
     emit('read', { reading: result, photoCount: sources.length, dishImage: await dishImageFor(result, sources) })
     open.value = false

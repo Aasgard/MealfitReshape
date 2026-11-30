@@ -1,3 +1,5 @@
+import type { AiCallUsage } from './aiUsage'
+
 /**
  * Échanges de `POST /api/read-recipe` : lecture d'une recette sur une ou plusieurs photos (page de livre, capture
  * d'écran) et rapprochement de ses ingrédients avec le catalogue envoyé par le navigateur.
@@ -74,4 +76,6 @@ export type RecipeReading = {
   page: string
   ingredients: ReadIngredientLine[]
   dishImage: DishImageBox | null
+  /** Consommation de l'appel, que le navigateur enregistre dans `aiUsage`. */
+  usage?: AiCallUsage
 }

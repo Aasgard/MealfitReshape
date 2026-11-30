@@ -311,14 +311,19 @@ export default defineEventHandler(async (event): Promise<RecipeReading> => {
     })
 
     const output = response.parsed_output
+    // Consommation renvoyée avec la recette, ou avec l'erreur si Claude refuse ou ne trouve pas de recette
+    // (facturé quand même) : le navigateur l'enregistre dans `aiUsage`.
+    const usage = aiCallUsage(response.model, response.usage)
     if (response.stop_reason === 'refusal' || !output) {
-      throw createError({ statusCode: 502, message: 'Claude n\'a pas pu lire cette recette.' })
+      throw createError({ statusCode: 502, message: 'Claude n\'a pas pu lire cette recette.', data: { usage } })
     }
     if (!output.isRecipe) {
-      throw createError({ statusCode: 422, message: 'Aucune recette lisible sur ces photos. Cadrez la page entière, bien à plat et éclairée.' })
+      throw createError({
+        statusCode: 422,
+        message: 'Aucune recette lisible sur ces photos. Cadrez la page entière, bien à plat et éclairée.',
+        data: { usage },
+      })
     }
-    // Consommation renvoyée avec la recette : le navigateur l'enregistre dans `aiUsage`.
-    const usage = aiCallUsage(response.model, response.usage)
 
     const catalogById = new Map(catalog.map(i => [i.id, i]))
     const categoryIds = new Set(categories.map(c => c.id))

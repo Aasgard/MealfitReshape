@@ -14,13 +14,18 @@ export type AiCallUsage = {
 }
 
 /**
- * Un appel à Claude mené à bien, document de la collection `aiUsage` (écrit par le navigateur de l'utilisateur).
- * Les appels refusés ou en échec ne sont pas enregistrés.
+ * Un appel facturé à Claude, document de la collection `aiUsage` (écrit par le navigateur de l'utilisateur).
+ * Les pannes de l'API (rien de facturé) ne sont pas enregistrées.
  */
 export type AiUsageEntry = AiCallUsage & {
   id: string
   uid: string
   feature: AiFeature
+  /**
+   * Claude a répondu mais la réponse n'a pas servi (refus, réponse illisible, photo sans recette) : facturée quand
+   * même. Absent des premiers enregistrements, lus comme `false`.
+   */
+  refused: boolean
   /** Temps d'attente vu par l'utilisateur, réseau compris. */
   durationMs: number
   /** Nombre de photos envoyées. */

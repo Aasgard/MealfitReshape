@@ -23,8 +23,8 @@ type Usage = {
 }
 
 /**
- * Consommation d'un appel mené à bien, renvoyée au navigateur avec la réponse : c'est lui qui l'enregistre dans
- * `aiUsage`. Le tarif reste ici, côté serveur.
+ * Consommation d'un appel, renvoyée au navigateur avec la réponse (ou dans `data.usage` de l'erreur quand Claude a
+ * répondu mais que la réponse est refusée) : c'est lui qui l'enregistre dans `aiUsage`. Le tarif reste ici.
  */
 export function aiCallUsage(model: string, usage: Usage): AiCallUsage {
   const price = PRICES_PER_MTOK[model] ?? DEFAULT_PRICE

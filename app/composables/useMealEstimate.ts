@@ -96,6 +96,7 @@ export const useMealEstimate = () => {
       return parsed
     } catch (cause) {
       console.error('Estimation impossible :', cause)
+      aiUsageLog.logFailure('estimate-macros', cause, photos, startedAt)
       // Message du serveur dans le corps JSON de l'erreur ; à défaut (hors ligne, délai dépassé), message générique.
       const serverMessage = (cause as { data?: { message?: string } }).data?.message
       error.value = serverMessage ?? 'L\'estimation a échoué. Vérifiez la connexion et réessayez.'

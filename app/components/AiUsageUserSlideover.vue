@@ -59,6 +59,9 @@ const cells = computed(() => {
                 <span class="min-w-0 flex-1 truncate text-sm font-medium text-highlighted">
                   {{ AI_FEATURE_LABELS[entry.feature] ?? entry.feature }}
                 </span>
+                <UBadge v-if="entry.refused" color="neutral" variant="subtle" size="sm">
+                  Refusé
+                </UBadge>
                 <span class="text-sm tabular-nums text-highlighted">
                   {{ formatUsd(entry.costUsd) }}<span class="ml-0.5 text-xs text-dimmed">$</span>
                 </span>

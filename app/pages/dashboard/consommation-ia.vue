@@ -54,6 +54,7 @@ async function fetchReport(): Promise<Report> {
       cacheReadTokens: Number(data.cacheReadTokens ?? 0),
       costUsd: Number(data.costUsd ?? 0),
       durationMs: Number(data.durationMs ?? 0),
+      refused: data.refused === true,
       photos: Number(data.photos ?? 0),
       createdAt: toIso(data.createdAt),
     }
@@ -227,7 +228,12 @@ const initials = (row: AiUsageUserRow) => aiUsageUserLabel(row).slice(0, 1).toUp
                 <span class="text-sm text-muted">$</span>
               </p>
               <p class="text-xs text-dimmed">
-                {{ periodLabel }}
+                <template v-if="totals.refused">
+                  Dont <span class="tabular-nums">{{ formatUsd(totals.refusedCostUsd) }}</span> $ en réponses refusées
+                </template>
+                <template v-else>
+                  {{ periodLabel }}
+                </template>
               </p>
             </div>
 
@@ -241,7 +247,9 @@ const initials = (row: AiUsageUserRow) => aiUsageUserLabel(row).slice(0, 1).toUp
                 <span class="text-sm text-muted">{{ totals.calls > 1 ? 'appels' : 'appel' }}</span>
               </p>
               <p class="text-xs text-dimmed">
-                {{ rows.length }} compte{{ rows.length > 1 ? 's' : '' }}
+                {{ rows.length }} compte{{ rows.length > 1 ? 's' : '' }}<template v-if="totals.refused">
+                  · <span class="tabular-nums">{{ totals.refused }}</span> refusé{{ totals.refused > 1 ? 's' : '' }}
+                </template>
               </p>
             </div>
 
@@ -272,7 +280,7 @@ const initials = (row: AiUsageUserRow) => aiUsageUserLabel(row).slice(0, 1).toUp
                 —
               </p>
               <p class="text-xs text-dimmed">
-                Appels menés à bien
+                Refus compris
               </p>
             </div>
           </section>

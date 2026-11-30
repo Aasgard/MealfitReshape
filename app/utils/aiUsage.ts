@@ -37,17 +37,25 @@ export function aiUsagePeriodRange(period: AiUsagePeriod, now = new Date()): { f
 
 export type AiUsageTotals = {
   calls: number
+  /** Appels facturés dont la réponse n'a pas servi (refus, photo sans recette). */
+  refused: number
+  /** Part du coût perdue dans ces refus, en dollars. */
+  refusedCostUsd: number
   inputTokens: number
   outputTokens: number
   costUsd: number
 }
 
 function emptyTotals(): AiUsageTotals {
-  return { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }
+  return { calls: 0, refused: 0, refusedCostUsd: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }
 }
 
 function addEntry(totals: AiUsageTotals, entry: AiUsageEntry) {
   totals.calls++
+  if (entry.refused) {
+    totals.refused++
+    totals.refusedCostUsd += entry.costUsd
+  }
   // Entrée facturée = tokens hors cache + écrits en cache + lus en cache.
   totals.inputTokens += entry.inputTokens + entry.cacheWriteTokens + entry.cacheReadTokens
   totals.outputTokens += entry.outputTokens

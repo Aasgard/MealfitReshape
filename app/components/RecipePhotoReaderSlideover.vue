@@ -159,6 +159,7 @@ async function read() {
   } catch (error) {
     if (abortController?.signal.aborted) return
     console.error('Lecture impossible :', error)
+    aiUsageLog.logFailure('read-recipe', error, sources.length, startedAt)
     // Message du serveur dans le corps JSON de l'erreur ; à défaut (hors ligne, délai dépassé), message générique.
     const serverMessage = (error as { data?: { message?: string } }).data?.message
     readError.value = serverMessage ?? 'La lecture a échoué. Vérifiez la connexion et réessayez.'

@@ -222,8 +222,8 @@ const plannedDefault = (planned: PlannedBase): BaseEdit => {
 const baseUnitOptions = (id: string) => [
   ...Object.entries(props.ingredientsById.get(baseKey(id))?.units ?? {})
     .sort(([, a], [, b]) => a.value - b.value)
-    .map(([key, u]) => ({ value: key, label: `${u.label} (${formatBaseAmount(u.value)} g)` })),
-  { value: GRAMS_UNIT, label: 'Grammes (g)' },
+    .map(([key, u]) => ({ value: key, label: `${u.label} (${formatBaseAmount(u.value)} g)`, short: u.label })),
+  { value: GRAMS_UNIT, label: 'Grammes (g)', short: 'g' },
 ]
 
 /** Une ligne par base de la recette (quantité prévue pour les parts choisies), puis les bases ajoutées au repas. */
@@ -1331,52 +1331,63 @@ const onSubmit = () => {
             class="shrink-0 max-h-24 overflow-y-auto overscroll-contain rounded-md ring ring-inset ring-default divide-y divide-default"
           >
             <div
-              v-for="(row, index) in baseRows.length ? baseRows : [null]"
-              :key="row?.recipeId ?? 'none'"
+              v-for="row in baseRows"
+              :key="row.recipeId"
               class="flex items-start gap-1.5 px-2 py-1"
             >
               <UIcon
                 name="i-lucide-cooking-pot"
                 class="mt-1 size-3.5 shrink-0"
-                :class="row?.edited ? 'text-primary' : 'text-muted'"
+                :class="row.edited ? 'text-primary' : 'text-muted'"
                 aria-hidden="true"
               />
-              <template v-if="row">
-                <p class="min-w-0 flex-1 truncate pt-0.5 text-xs" :title="row.plannedLabel ? `${row.label} : ${row.plannedLabel} prévu par la recette` : `${row.label} : ajoutée à ce repas`">
-                  <span class="font-medium" :class="row.edited ? 'text-primary' : 'text-highlighted'">{{ row.label }}</span>
-                  <span class="tabular-nums text-dimmed"> · {{ row.plannedLabel ? `prévu ${row.plannedLabel}` : 'ajoutée' }}</span>
-                </p>
-                <UFormField class="w-14 shrink-0" :error="baseQuantityError(row)" :ui="{ error: 'mt-0.5 text-xs' }">
-                  <UInput
-                    :model-value="row.value.quantity"
-                    type="search"
-                    inputmode="decimal"
-                    enterkeyhint="done"
-                    autocomplete="off"
-                    spellcheck="false"
-                    data-form-type="other"
-                    data-lpignore="true"
-                    placeholder="qté"
-                    :aria-label="`Quantité de ${row.label} mangée`"
-                    size="xs"
-                    variant="outline"
-                    class="w-full"
-                    :ui="{ base: `${NAME_FIELD_BASE} tabular-nums` }"
-                    @update:model-value="(value) => setBaseValue(row, { quantity: String(value) })"
-                  />
-                </UFormField>
-                <USelectMenu
-                  v-if="row.unitOptions.length > 1"
-                  :model-value="row.value.unit"
-                  :items="row.unitOptions"
-                  value-key="value"
-                  :search-input="false"
-                  :aria-label="`Unité de ${row.label}`"
+              <!-- La quantité prévue par la recette ne tient pas sur la ligne : elle reste au survol. -->
+              <p
+                class="min-w-0 flex-1 truncate pt-0.5 text-xs font-medium"
+                :class="row.edited ? 'text-primary' : 'text-highlighted'"
+                :title="row.plannedLabel ? `${row.label} : ${row.plannedLabel} prévu par la recette` : `${row.label} : ajoutée à ce repas`"
+              >
+                {{ row.label }}
+              </p>
+              <UFormField class="w-14 shrink-0" :error="baseQuantityError(row)" :ui="{ error: 'mt-0.5 text-xs' }">
+                <UInput
+                  :model-value="row.value.quantity"
+                  type="search"
+                  inputmode="decimal"
+                  enterkeyhint="done"
+                  autocomplete="off"
+                  spellcheck="false"
+                  data-form-type="other"
+                  data-lpignore="true"
+                  placeholder="qté"
+                  :aria-label="`Quantité de ${row.label} mangée`"
                   size="xs"
-                  class="w-20 shrink-0"
-                  @update:model-value="(value) => setBaseValue(row, { unit: String(value) })"
+                  variant="outline"
+                  class="w-full"
+                  :ui="{ base: `${NAME_FIELD_BASE} tabular-nums` }"
+                  @update:model-value="(value) => setBaseValue(row, { quantity: String(value) })"
                 />
-                <span v-else class="w-4 shrink-0 pt-0.5 text-xs text-dimmed">g</span>
+              </UFormField>
+              <USelectMenu
+                v-if="row.unitOptions.length > 1"
+                :model-value="row.value.unit"
+                :items="row.unitOptions"
+                value-key="value"
+                :search-input="false"
+                :aria-label="`Unité de ${row.label}`"
+                size="xs"
+                :content="{ align: 'end' }"
+                :ui="{ content: 'w-max min-w-(--reka-combobox-trigger-width)' }"
+                class="w-20 shrink-0"
+                @update:model-value="(value) => setBaseValue(row, { unit: String(value) })"
+              >
+                <!-- Fermé, l'unité en court (« g », « part ») ; la liste ouverte garde le détail en grammes. -->
+                <span class="truncate">{{ row.unitOptions.find(option => option.value === row.value.unit)?.short }}</span>
+              </USelectMenu>
+              <!-- Même largeur que le choix d'unité : les champs de quantité restent alignés d'une ligne à l'autre. -->
+              <span v-else class="w-20 shrink-0 pt-0.5 text-xs text-dimmed">g</span>
+              <!-- Colonne de 24 px, la même que le « + » de la dernière ligne : les icônes s'alignent. -->
+              <div class="flex size-6 shrink-0 items-center justify-center">
                 <UButton
                   :icon="row.planned ? 'i-lucide-undo-2' : 'i-lucide-x'"
                   color="neutral"
@@ -1387,27 +1398,35 @@ const onSubmit = () => {
                   :title="row.planned ? 'Revenir à la recette' : 'Retirer'"
                   @click="resetBase(row)"
                 />
-              </template>
-              <p v-else class="min-w-0 flex-1 truncate pt-0.5 text-xs text-dimmed">
-                <span class="font-medium text-highlighted">Bases</span> · ajouter une sauce, des pickles…
+              </div>
+            </div>
+            <!--
+              Ajout d'une base absente de la recette, en dernière ligne : son « + » tombe dans la colonne des flèches
+              « Revenir à la recette ». Sans base dans la recette, c'est la seule ligne.
+            -->
+            <div v-if="addableBases.length || !baseRows.length" class="flex items-start gap-1.5 px-2 py-1">
+              <UIcon name="i-lucide-cooking-pot" class="mt-1 size-3.5 shrink-0 text-muted" aria-hidden="true" />
+              <p class="min-w-0 flex-1 truncate pt-0.5 text-xs text-dimmed">
+                <template v-if="baseRows.length">Ajouter une sauce, des pickles…</template>
+                <template v-else><span class="font-medium text-highlighted">Bases</span> · ajouter une sauce, des pickles…</template>
               </p>
-              <!-- Ajout d'une base absente de la recette : un « + » seul, au bout de la première ligne. -->
-              <USelectMenu
-                v-if="index === 0 && addableBases.length"
-                v-model="baseToAdd"
-                :items="addableBases"
-                value-key="id"
-                :search-input="{ ...SEARCH_INPUT_ATTRS, placeholder: 'Rechercher une base...' }"
-                icon="i-lucide-plus"
-                size="xs"
-                variant="ghost"
-                aria-label="Ajouter une base au repas"
-                title="Ajouter une base"
-                :content="{ align: 'end' }"
-                :ui="{ base: 'px-1.5', trailing: 'hidden', content: 'min-w-56' }"
-                class="shrink-0"
-                @update:model-value="addBase"
-              />
+              <div v-if="addableBases.length" class="flex size-6 shrink-0 items-center justify-center">
+                <USelectMenu
+                  v-model="baseToAdd"
+                  :items="addableBases"
+                  value-key="id"
+                  :search-input="{ ...SEARCH_INPUT_ATTRS, placeholder: 'Rechercher une base...' }"
+                  icon="i-lucide-plus"
+                  size="xs"
+                  variant="ghost"
+                  aria-label="Ajouter une base au repas"
+                  title="Ajouter une base"
+                  :content="{ align: 'end' }"
+                  :ui="{ base: 'size-6 justify-center p-0', leading: 'static p-0', placeholder: 'hidden', trailing: 'hidden', content: 'w-max min-w-56' }"
+                  class="size-6 shrink-0"
+                  @update:model-value="addBase"
+                />
+              </div>
             </div>
           </section>
         </template>

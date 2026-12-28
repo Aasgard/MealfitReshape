@@ -44,6 +44,8 @@ interface TrailStep {
   parts: number | null
   /** Parts affichées sur la recette d'où l'on vient, retrouvées au retour. */
   returnParts: number
+  /** Remplacements choisis sur la recette d'où l'on vient, retrouvés au retour. */
+  returnSwaps: Record<number, string>
 }
 const trail = shallowRef<TrailStep[]>([])
 /** Recette affichée, relue dans le catalogue pour suivre une modification faite pendant que la fiche est ouverte. */
@@ -55,12 +57,15 @@ const previous = computed(() => (trail.value.length ? trail.value.at(-2)?.recipe
 watch([open, () => props.recipe?.id], () => { trail.value = [] })
 const openRecipe = (recipe: Recipe, parts: number | null = null) => {
   if (recipe.id === shown.value?.id) return
-  trail.value = [...trail.value, { recipe, parts, returnParts: displayedParts.value }]
+  trail.value = [...trail.value, { recipe, parts, returnParts: displayedParts.value, returnSwaps: swaps.value }]
 }
 /** Parts à retrouver au retour, prises par le variateur quand la recette affichée change. */
 let restoredParts: number | null = null
+/** Remplacements à retrouver au retour, de la même façon. */
+let restoredSwaps: Record<number, string> | null = null
 const goBack = () => {
   restoredParts = trail.value.at(-1)?.returnParts ?? null
+  restoredSwaps = trail.value.at(-1)?.returnSwaps ?? null
   trail.value = trail.value.slice(0, -1)
 }
 
@@ -153,7 +158,8 @@ watch(open, (isOpen) => {
   if (isOpen) swaps.value = {}
 })
 watch([() => shown.value?.id, () => shown.value?.ingredients], () => {
-  swaps.value = {}
+  swaps.value = restoredSwaps ?? {}
+  restoredSwaps = null
 })
 const hasSwaps = computed(() => Object.keys(swaps.value).length > 0)
 
@@ -269,7 +275,8 @@ const lines = computed<SheetLine[]>(() => {
     return [{
       key,
       idx,
-      base: null,
+      // Remplacé par une base : la ligne ouvre sa préparation, comme une ligne de base.
+      base: swap.replacement.baseRecipe ?? null,
       label: swap.replacement.label,
       quantityLabel: formatKitchenGrams(grams),
       equivalentLabel: nearestUnitLabel(swap.replacement, grams) ?? undefined,
@@ -294,17 +301,20 @@ const lines = computed<SheetLine[]>(() => {
 
 /**
  * Ouvre une base sur la quantité que demande la recette affichée, aux parts affichées : toutes ses lignes réunies, ou
- * la quantité ajustée sur le repas. Sans rendement ou sans poids connu, la base s'ouvre sur sa propre quantité.
+ * la quantité ajustée sur le repas, plus ce qu'elle remplace sur la fiche. Sans rendement ou sans poids connu, la base s'ouvre sur sa propre quantité.
  */
 const openBase = (base: Recipe) => {
   const adjusted = adjustments.value.find(a => a.recipeId === base.id)
-  const baseLines = adjusted
+  const adjustedLines = adjusted
     ? [{ recipeRef: { id: base.id } as DocumentReference, quantity: adjusted.quantity, unit: adjusted.unit }]
-    : effectiveLines.value.filter(line => lineBaseId(line) === base.id)
-  const { grams, complete } = linesGrams(baseLines, props.ingredientsById)
+    : []
+  // Ajustée, la quantité du repas remplace les lignes de la recette ; seules s'y ajoutent celles d'un remplacement.
+  const recipeLines = effectiveLines.value.filter((line, idx) => lineBaseId(line) === base.id && (!adjusted || swaps.value[idx]))
+  const fromMeal = linesGrams(adjustedLines, props.ingredientsById)
+  const fromRecipe = linesGrams(recipeLines, props.ingredientsById)
+  const grams = fromMeal.grams * adjustmentScale.value + fromRecipe.grams * factor.value
   const batchGrams = baseYield(base)
-  const scale = adjusted ? adjustmentScale.value : factor.value
-  openRecipe(base, batchGrams && complete && grams > 0 ? (grams * scale) / batchGrams : null)
+  openRecipe(base, batchGrams && fromMeal.complete && fromRecipe.complete && grams > 0 ? grams / batchGrams : null)
 }
 
 const variantNote = computed(() => {
@@ -709,13 +719,14 @@ const editRecipe = async () => {
             >
               <!--
                 Ligne de base : un simple toucher ouvre sa recette dans la fiche (retour en tête), un appui long la remplace.
+                Une base choisie comme remplaçante s'ouvre pareil, avec l'original barré en dessous.
                 Ajustée sur le repas : la quantité mangée en indigo, avec ce que prévoyait la recette en dessous.
               -->
               <button
                 v-if="line.base || line.planned !== undefined"
                 type="button"
                 class="group relative flex min-w-0 flex-1 select-none flex-col gap-0.5 overflow-hidden [-webkit-touch-callout:none] px-3 py-2.5 text-start transition-colors hover:bg-accented/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-                :aria-label="`Ouvrir la base ${line.label}, ${line.quantityLabel}${line.planned ? `, prévu ${line.planned}` : line.planned === null ? ', ajoutée au repas' : ''}`"
+                :aria-label="`Ouvrir la base ${line.label}, ${line.quantityLabel}${line.planned ? `, prévu ${line.planned}` : line.planned === null ? ', ajoutée au repas' : ''}${line.original ? `, à la place de ${line.original.label}` : ''}`"
                 :disabled="!line.base"
                 @pointerdown="canSwapBase(line) && onLinePointerDown($event, line.idx)"
                 @pointermove="onLinePointerMove"
@@ -735,16 +746,22 @@ const editRecipe = async () => {
                 />
                 <span class="relative flex items-center justify-between gap-3">
                   <span class="flex min-w-0 items-center gap-1.5">
-                    <UIcon name="i-lucide-cooking-pot" class="size-3.5 shrink-0 group-hover:text-primary" :class="line.planned !== undefined ? 'text-primary' : 'text-muted'" aria-hidden="true" />
+                    <UIcon name="i-lucide-cooking-pot" class="size-3.5 shrink-0 group-hover:text-primary" :class="line.planned !== undefined || line.original ? 'text-primary' : 'text-muted'" aria-hidden="true" />
                     <span class="text-sm font-medium text-highlighted truncate group-hover:text-primary">{{ line.label }}</span>
                   </span>
                   <span class="flex shrink-0 items-center gap-1.5">
-                    <span class="text-sm tabular-nums" :class="line.planned !== undefined ? 'font-semibold text-primary' : 'text-muted'">
+                    <span class="text-sm tabular-nums" :class="line.planned !== undefined ? 'font-semibold text-primary' : line.original ? 'font-semibold text-highlighted' : 'text-muted'">
                       {{ line.quantityLabel }}
                       <span v-if="line.equivalentLabel" class="font-normal text-dimmed">{{ line.equivalentLabel }}</span>
                     </span>
                     <UIcon v-if="line.base" name="i-lucide-chevron-right" class="size-4 text-dimmed" aria-hidden="true" />
                   </span>
+                </span>
+                <span v-if="line.original" class="relative flex items-center justify-between gap-3 text-xs">
+                  <span class="min-w-0 truncate text-dimmed line-through">
+                    {{ line.original.label }} {{ line.original.quantityLabel }}
+                  </span>
+                  <MacroDeltaLabels :delta="line.original.delta" class="shrink-0" />
                 </span>
                 <span v-if="line.planned !== undefined" class="ps-5 text-xs tabular-nums text-dimmed">
                   {{ line.planned ? `Ajustée sur ce repas · la recette prévoit ${line.planned}` : 'Ajoutée à ce repas' }}
@@ -789,29 +806,32 @@ const editRecipe = async () => {
                   <MacroDeltaLabels :delta="line.original.delta" class="shrink-0" />
                 </span>
               </button>
-              <UButton
-                v-if="canSwapBase(line) && !isTouch"
-                icon="i-lucide-arrow-left-right"
-                color="neutral"
-                variant="ghost"
-                size="sm"
-                :aria-label="`Remplacer ${line.label}`"
-                :title="`Remplacer ${line.label}`"
-                aria-haspopup="dialog"
-                class="shrink-0 self-center me-1"
-                @click="openSwap(line.idx)"
-              />
-              <UButton
-                v-if="line.original"
-                icon="i-lucide-undo-2"
-                color="neutral"
-                variant="ghost"
-                size="sm"
-                :aria-label="`Revenir à ${line.original.label}`"
-                :title="`Revenir à ${line.original.label}`"
-                class="shrink-0 self-center me-1"
-                @click="unswap(line.idx)"
-              />
+              <!-- Les deux boutons ensemble s'empilent, plus petits : revenir à l'original tombe en face de l'original barré. -->
+              <div v-if="line.original || (canSwapBase(line) && !isTouch)" class="me-1 flex shrink-0 flex-col items-center justify-center">
+                <UButton
+                  v-if="canSwapBase(line) && !isTouch"
+                  icon="i-lucide-arrow-left-right"
+                  color="neutral"
+                  variant="ghost"
+                  :size="canSwapBase(line) && !isTouch && line.original ? 'xs' : 'sm'"
+                  :aria-label="`Remplacer ${line.label}`"
+                  :title="`Remplacer ${line.label}`"
+                  aria-haspopup="dialog"
+                  class="shrink-0"
+                  @click="openSwap(line.idx)"
+                />
+                <UButton
+                  v-if="line.original"
+                  icon="i-lucide-undo-2"
+                  color="neutral"
+                  variant="ghost"
+                  :size="canSwapBase(line) && !isTouch && line.original ? 'xs' : 'sm'"
+                  :aria-label="`Revenir à ${line.original.label}`"
+                  :title="`Revenir à ${line.original.label}`"
+                  class="shrink-0"
+                  @click="unswap(line.idx)"
+                />
+              </div>
             </li>
           </ul>
           <p v-else class="flex items-center gap-1.5 text-xs text-dimmed">

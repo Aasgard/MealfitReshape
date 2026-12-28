@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { VueDraggable, type DraggableEvent } from 'vue-draggable-plus'
 import type { MenuEntry, MenuPerson } from '~/types/menu'
+import { canSendToStock } from '~/utils/menuEntries'
 import { dishStorageOf, formatParts } from '~/utils/preparedDishes'
 
 /**
@@ -28,18 +29,33 @@ const companionsLabel = (people: MenuPerson[]) => `Aussi au menu de ${people.map
 
 /**
  * Place des avatars au bout de la dernière ligne, au plus juste : 14 px par avatar, 2 px de chevauchement, la pastille
- * « +N » en troisième au-delà de deux ; calés à 4 px du bord de la carte (ou juste à gauche des actions, sur tablette
- * tactile), plus 2 px d'écart avec le texte.
+ * « +N » en troisième au-delà de deux ; calés à 4 px du bord de la carte, plus 2 px d'écart
+ * avec le texte.
  */
 const companionsPadding = (entryId: string) => {
   const count = props.companions[entryId]?.length ?? 0
   return count > 2 ? 'pr-9' : count === 2 ? 'pr-6' : count ? 'pr-3' : undefined
 }
 
+/** « 1,5 parts » → « 1,5 » et « parts », seul mot à se tronquer ; une autre quantité (« 2 × Tranche ») se tronque en entier. */
+const splitParts = (label: string) => {
+  const match = label.match(/^(.*\d)\s+(parts?)$/)
+  return match ? { amount: match[1]!, unit: match[2]! } : { amount: label }
+}
+
+/** À la souris, les actions prennent la ligne des macros et s'arrêtent avant ces avatars (mêmes largeurs, 4 px du bord compris). */
+const actionsRight = (entryId: string) => {
+  const count = props.hideNutrition ? 0 : props.companions[entryId]?.length ?? 0
+  return count > 2 ? 'sm:pointer-fine:right-11' : count === 2 ? 'sm:pointer-fine:right-8' : count ? 'sm:pointer-fine:right-5' : undefined
+}
+/** Icônes un peu plus petites quand deux avatars ou plus leur prennent de la place. */
+const actionIconClass = (entryId: string) => ((props.companions[entryId]?.length ?? 0) > 1 ? 'size-3.5' : 'size-4')
+
 const emit = defineEmits<{
   add: []
   'select-entry': [entryId: string]
   'edit-entry': [entryId: string]
+  'stock-entry': [entryId: string]
   'copy-entry': [entryId: string]
   'delete-entry': [entryId: string]
   'move-entry': [entryId: string]
@@ -83,19 +99,19 @@ const onAdd = (event: DraggableEvent<MenuEntry>) => {
       v-for="entry in list"
       :key="entry.id"
       :data-entry-id="entry.id"
-      class="menu-meal-card group/card relative rounded-md border bg-default transition-colors"
+      class="menu-meal-card group/card @container relative rounded-md border bg-default transition-colors"
       :class="entry.id === copiedEntryId ? 'border-primary' : 'border-default hover:border-primary/50'"
     >
       <!-- Un <div role="button"> plutôt qu'un <button> : Firefox ne lance pas de glisser-déposer depuis un bouton. -->
       <div
         role="button"
         tabindex="0"
-        class="w-full cursor-grab px-2 py-1.5 text-left active:cursor-grabbing sm:min-h-16 sm:pr-7 sm:pointer-fine:pr-2"
+        class="w-full cursor-grab px-2 py-1.5 text-[clamp(9px,9.1cqw,12px)] leading-4 text-left active:cursor-grabbing sm:min-h-16"
         @click="emit('select-entry', entry.id)"
         @keydown.enter.self="emit('select-entry', entry.id)"
         @keydown.space.self.prevent="emit('select-entry', entry.id)"
       >
-        <p class="flex items-center gap-1 text-xs font-medium text-highlighted">
+        <p class="flex items-center gap-1 font-medium text-highlighted">
           <!-- Pris dans le stock : déjà préparé, ni à cuisiner ni à acheter. -->
           <UIcon v-if="entry.storage" :name="dishStorageOf(entry.storage).icon" class="size-3 shrink-0 text-primary" :title="`Stock · ${dishStorageOf(entry.storage).label}`" aria-hidden="true" />
           <span v-if="entry.storage" class="sr-only">Du stock :</span>
@@ -110,32 +126,39 @@ const onAdd = (event: DraggableEvent<MenuEntry>) => {
           « Non compté » : la quantité seule.
           Avec convives : une marge sous leurs avatars, sur la dernière ligne seulement (les autres gardent toute la largeur).
         -->
-        <p v-if="hideNutrition" class="text-xs text-dimmed tabular-nums truncate" :class="companionsPadding(entry.id)">
-          {{ entry.quantityLabel }}<span v-if="entry.recipeParts" class="text-warning" :title="`La recette fait ${formatParts(entry.recipeParts)}`"> /{{ entry.recipeParts.toLocaleString('fr-FR') }}</span>
-        </p>
         <!-- Gris uni : un repas seul n'a pas d'objectif, la couleur n'y dirait rien (voir l'en-tête de colonne). -->
-        <p v-else class="text-xs text-dimmed tabular-nums">
-          <span class="block truncate">
+        <p class="text-dimmed tabular-nums">
+          <!--
+            Toujours une seule ligne : la police, la même pour toute la carte, suit sa largeur (cqw). Si la place manque, seul
+            le mot « parts » se tronque (« 1,5/4 pa… »), ou le nom d'une portion ; « 1,5/4 » et les kcal restent entiers.
+          -->
+          <span class="flex items-baseline gap-x-[0.25em] whitespace-nowrap" :class="hideNutrition && companionsPadding(entry.id)" :title="entry.quantityLabel">
             <template v-if="entry.quantityLabel">
-              {{ entry.quantityLabel }}<span v-if="entry.recipeParts" class="text-warning" :title="`La recette fait ${formatParts(entry.recipeParts)}`"> /{{ entry.recipeParts.toLocaleString('fr-FR') }}</span> ·
+              <span :class="splitParts(entry.quantityLabel).unit ? 'shrink-0' : 'min-w-0 truncate'">{{ splitParts(entry.quantityLabel).amount }}<span v-if="entry.recipeParts" class="text-warning" :title="`La recette fait ${formatParts(entry.recipeParts)}`">/{{ entry.recipeParts.toLocaleString('fr-FR') }}</span></span>
+              <span v-if="splitParts(entry.quantityLabel).unit" class="min-w-0 truncate">{{ splitParts(entry.quantityLabel).unit }}</span>
             </template>
-            {{ entry.kcal }} kcal
+            <span v-if="!hideNutrition" class="shrink-0"><template v-if="entry.quantityLabel">· </template>{{ entry.kcal }} kcal</span>
           </span>
-          <span class="block truncate" :class="companionsPadding(entry.id)">
+          <!-- À la souris, les actions prennent sa place quand elles s'affichent. -->
+          <span
+            v-if="!hideNutrition"
+            class="block sm:pointer-fine:group-hover/card:invisible sm:pointer-fine:group-has-focus-visible/card:invisible"
+            :class="companionsPadding(entry.id)"
+          >
             G{{ entry.carbohydrates }} P{{ entry.protein }} L{{ entry.fat }}
           </span>
         </p>
         <!--
           Même recette au même repas chez d'autres personnes du foyer : leurs avatars au bord droit, sur la dernière ligne
           (celle des macros, ou de la quantité pour « Non compté »), centrés dans sa hauteur (padding haut de 0,375rem + une
-          ligne text-xs de 1rem par ligne au-dessus). Tablette tactile : à gauche de la colonne d'actions, toujours affichée.
+          ligne text-xs de 1rem par ligne au-dessus). Toujours visibles : les actions s'arrêtent avant eux.
         -->
         <UAvatarGroup
           v-if="companions[entry.id]"
           size="3xs"
           :max="2"
           :ui="{ base: 'size-3.5 text-[7px]' }"
-          class="absolute right-1 h-4 items-center sm:right-6 sm:pointer-fine:right-1"
+          class="absolute right-1 h-4 items-center"
           :class="hideNutrition ? 'top-[1.375rem]' : 'top-[2.375rem]'"
           :title="companionsLabel(companions[entry.id]!)"
           aria-hidden="true"
@@ -144,40 +167,52 @@ const onAdd = (event: DraggableEvent<MenuEntry>) => {
         </UAvatarGroup>
       </div>
       <!--
-        Sur mobile, ces actions passent dans le panneau ouvert par un appui sur la carte (voir la page Menus). Souris : au
-        survol ou au focus de la carte seulement, pour laisser au nom toute la largeur ; toujours là sur la carte copiée.
-        Tablette tactile : toujours visibles, faute de survol.
+        À la souris, au survol de la carte (ou au focus clavier) seulement, à la place des macros. Mobile et tablette tactile,
+        sans survol : ces actions sont dans le panneau ouvert par un appui sur la carte (voir la page Menus).
       -->
       <div
-        class="absolute top-1 right-1 hidden flex-col gap-0.5 rounded bg-default transition-opacity duration-150 sm:flex"
-        :class="entry.id !== copiedEntryId && 'sm:pointer-fine:opacity-0 sm:pointer-fine:group-hover/card:opacity-100 sm:pointer-fine:group-focus-within/card:opacity-100'"
+        class="pointer-events-none absolute right-1 bottom-2 left-1 hidden h-5 items-center opacity-0 transition-opacity duration-150 group-hover/card:opacity-100 group-has-focus-visible/card:opacity-100 sm:pointer-fine:flex"
+        :class="actionsRight(entry.id)"
       >
         <button
           type="button"
-          aria-label="Modifier"
-          class="rounded p-0.5 text-dimmed transition-colors hover:text-primary"
+          aria-label="Modifier le repas"
+          title="Modifier le repas"
+          class="pointer-events-auto flex h-full max-w-6 min-w-0 flex-1 items-center justify-center rounded transition-colors text-muted hover:text-primary"
           @click="emit('edit-entry', entry.id)"
         >
-          <UIcon name="i-lucide-pencil" class="size-3.5 block" />
+          <UIcon name="i-lucide-pencil" class="shrink-0" :class="actionIconClass(entry.id)" />
         </button>
         <button
           type="button"
           data-copy-control
-          :aria-label="entry.id === copiedEntryId ? 'Annuler la copie' : 'Copier'"
           :aria-pressed="entry.id === copiedEntryId"
-          class="rounded p-0.5 transition-colors"
-          :class="entry.id === copiedEntryId ? 'text-primary bg-primary/10' : 'text-dimmed hover:text-primary'"
+          :aria-label="entry.id === copiedEntryId ? 'Annuler la copie' : 'Copier'"
+          :title="entry.id === copiedEntryId ? 'Annuler la copie' : 'Copier'"
+          class="pointer-events-auto flex h-full max-w-6 min-w-0 flex-1 items-center justify-center rounded transition-colors"
+          :class="entry.id === copiedEntryId ? 'text-primary bg-primary/10' : 'text-muted hover:text-primary'"
           @click="emit('copy-entry', entry.id)"
         >
-          <UIcon name="i-lucide-copy" class="size-3.5 block" />
+          <UIcon name="i-lucide-copy" class="shrink-0" :class="actionIconClass(entry.id)" />
         </button>
         <button
           type="button"
           aria-label="Supprimer"
-          class="rounded p-0.5 text-dimmed transition-colors hover:text-error"
+          title="Supprimer"
+          class="pointer-events-auto flex h-full max-w-6 min-w-0 flex-1 items-center justify-center rounded transition-colors text-muted hover:text-error"
           @click="emit('delete-entry', entry.id)"
         >
-          <UIcon name="i-lucide-trash-2" class="size-3.5 block" />
+          <UIcon name="i-lucide-trash-2" class="shrink-0" :class="actionIconClass(entry.id)" />
+        </button>
+        <button
+          v-if="canSendToStock(entry)"
+          type="button"
+          aria-label="Mettre au stock"
+          title="Mettre au stock"
+          class="pointer-events-auto flex h-full max-w-6 min-w-0 flex-1 items-center justify-center rounded transition-colors text-muted hover:text-primary"
+          @click="emit('stock-entry', entry.id)"
+        >
+          <UIcon name="i-lucide-archive" class="shrink-0" :class="actionIconClass(entry.id)" />
         </button>
       </div>
     </div>

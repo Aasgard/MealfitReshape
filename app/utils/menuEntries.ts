@@ -69,6 +69,10 @@ export function summarizeMenuWeek(entries: MenuWeekEntries, dayKeys: string[]): 
 /** Repas prêt à être placé dans une case : un `MenuEntry` dont l'identifiant est attribué à l'insertion. */
 export type MenuEntryDraft = Omit<MenuEntry, 'id'>
 
+/** Un repas d'une recette peut partir au stock ; pas un plat qui en vient déjà, ni une base mangée seule (comptée en grammes). */
+export const canSendToStock = (entry: Pick<MenuEntry, 'recipeId' | 'storage' | 'isBase'>) =>
+  !!entry.recipeId && !entry.storage && !entry.isBase
+
 const formatQuantity = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
 
 function draftFromMacros(label: string, macros: IngredientMacros, extra: Partial<MenuEntryDraft> = {}): MenuEntryDraft {

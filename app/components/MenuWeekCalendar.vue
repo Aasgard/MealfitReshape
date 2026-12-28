@@ -37,6 +37,7 @@ const emit = defineEmits<{
   'add-for-member': [memberId: string, dayKey: string, mealTypeKey: MealType]
   'select-entry': [entryId: string]
   'edit-entry': [entryId: string]
+  'stock-entry': [entryId: string]
   'copy-entry': [entryId: string]
   'delete-entry': [entryId: string]
   /** Carte déposée dans la case (jour, ligne) : à enregistrer côté données. */
@@ -688,6 +689,7 @@ defineExpose({
                 @add="emit('add', day.key, mealType.key)"
                 @select-entry="emit('select-entry', $event)"
                 @edit-entry="emit('edit-entry', $event)"
+                @stock-entry="emit('stock-entry', $event)"
                 @copy-entry="emit('copy-entry', $event)"
                 @delete-entry="emit('delete-entry', $event)"
                 @move-entry="emit('move-entry', $event, day.key, mealType.key)"
@@ -781,6 +783,7 @@ defineExpose({
                   @add="emit('add-for-member', member.id, day.key, mealType.key)"
                   @select-entry="emit('select-entry', $event)"
                   @edit-entry="emit('edit-entry', $event)"
+                  @stock-entry="emit('stock-entry', $event)"
                   @copy-entry="emit('copy-entry', $event)"
                   @delete-entry="emit('delete-entry', $event)"
                   @move-entry="emit('move-entry', $event, day.key, mealType.key)"
@@ -835,6 +838,7 @@ defineExpose({
                   @add="row.memberId ? emit('add-for-member', row.memberId, day.key, UNCOUNTED_MEAL_KEY) : emit('add', day.key, UNCOUNTED_MEAL_KEY)"
                   @select-entry="emit('select-entry', $event)"
                   @edit-entry="emit('edit-entry', $event)"
+                  @stock-entry="emit('stock-entry', $event)"
                   @copy-entry="emit('copy-entry', $event)"
                   @delete-entry="emit('delete-entry', $event)"
                   @move-entry="emit('move-entry', $event, day.key, UNCOUNTED_MEAL_KEY)"

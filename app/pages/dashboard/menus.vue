@@ -6,7 +6,7 @@ import type { Recipe } from '~/types/recipe'
 import type { DailyTargets } from '~/utils/dailyTargets'
 import { buildDays, dayKeyOf, DAYS_PER_WEEK, formatWeekLabel, shortDayLabel, WEEK_STARTS_ON, weekId } from '~/utils/menuWeek'
 import { usedSurplusMeals } from '~/utils/preparedDishes'
-import { buildEntriesByDay, buildMemberDays, consumedOfDay, distributedRecipeMealIds, isCompleteDay, MENU_MEAL_TYPES, mealSourceOf, mealsOfWeek, summarizeMenuWeek, UNCOUNTED_MEAL_KEY } from '~/utils/menuEntries'
+import { buildEntriesByDay, buildMemberDays, canSendToStock, consumedOfDay, distributedRecipeMealIds, isCompleteDay, MENU_MEAL_TYPES, mealSourceOf, mealsOfWeek, summarizeMenuWeek, UNCOUNTED_MEAL_KEY } from '~/utils/menuEntries'
 
 useSeoMeta({
   title: 'Dashboard - Menus de la semaine - Mealfit',
@@ -281,8 +281,8 @@ const submitAddedEntry = (source: MealSource) => {
   saveMeal(addTarget.value.dayKey, addTarget.value.mealTypeKey, source, addTarget.value.memberId)
 }
 
-/** « Mettre au stock » (panneau d'actions) : le repas quitte le menu, ses parts rejoignent le surplus de sa fournée. */
-const sendToStock = useSendToStock(() => meals.value)
+/** « Mettre au stock » (carte, ou panneau d'actions sur mobile) : le repas quitte le menu, ses parts rejoignent le surplus de sa fournée, celle de tout le foyer. */
+const sendToStock = useSendToStock(() => [...meals.value, ...householdMeals.value])
 
 const deleteEntry = (entryId: string) => {
   const meal = findMeal(entryId)
@@ -372,24 +372,31 @@ const openEntryRecipe = (entry: MenuEntry | undefined) => {
   slideoverOpen.value = true
 }
 
+const sendMealToStock = (entryId: string) => {
+  const meal = findMeal(entryId)
+  const memberId = memberOfMeal(meal)
+  sendToStock.open(meal, memberId ? memberNameOf(memberId) : undefined)
+}
+
 /** Repas dont le panneau d'actions (mobile) est ouvert. */
 const actionsEntry = ref<MenuEntry | null>(null)
 const actionsOpen = ref(false)
-/** Membre auquel appartient ce repas, nommé dans le panneau ; « Mettre au stock » reste réservé à ses propres repas. */
+/** Membre auquel appartient ce repas, nommé dans le panneau. */
 const actionsMemberName = computed(() => {
   const memberId = actionsEntry.value ? memberOfMeal(findMeal(actionsEntry.value.id)) : undefined
   return memberId ? memberNameOf(memberId) : undefined
 })
 
 /**
- * Sur mobile, les cartes n'affichent pas leurs icônes d'action (place réservée au texte) : un appui ouvre un panneau
- * avec ces actions. Au-delà, un clic ouvre directement la fiche recette. Même seuil que `sm:` (Tailwind) dans MenuWeekCell.
+ * Sur mobile et tablette tactile, les cartes n'affichent pas leurs icônes d'action (elles n'apparaissent qu'au survol) : un
+ * appui ouvre un panneau avec ces actions. À la souris, un clic ouvre directement la fiche recette. Même condition que
+ * `sm:pointer-fine:` (Tailwind) dans MenuWeekCell.
  */
 const selectEntry = (entryId: string) => {
   const entry = findEntry(entryId)
   if (!entry) return
 
-  if (!window.matchMedia('(min-width: 40rem)').matches) {
+  if (!window.matchMedia('(min-width: 40rem) and (pointer: fine)').matches) {
     actionsEntry.value = entry
     actionsOpen.value = true
     return
@@ -575,6 +582,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             :self="selfMember"
             @select-entry="selectEntry"
             @edit-entry="editEntry"
+            @stock-entry="sendMealToStock"
             @copy-entry="toggleCopyEntry"
             @delete-entry="deleteEntry"
             @move-entry="moveEntry"
@@ -627,7 +635,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <UIcon name="i-lucide-message-square-text" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         {{ actionsEntry.comment }}
       </p>
-      <!-- Bases mangées autrement que prévu : « Modifier » permet de les reprendre. -->
+      <!-- Bases mangées autrement que prévu : « Modifier le repas » permet de les reprendre. -->
       <p v-if="actionsEntry?.baseAdjustmentLabel" class="mb-3 flex items-start gap-1.5 rounded-md bg-elevated px-3 py-2 text-sm text-muted">
         <UIcon name="i-lucide-cooking-pot" class="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
         <span class="tabular-nums">{{ actionsEntry.baseAdjustmentLabel }}</span>
@@ -645,7 +653,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           @click="runEntryAction(id => openEntryRecipe(findEntry(id)))"
         />
         <UButton
-          label="Modifier"
+          label="Modifier le repas"
           icon="i-lucide-pencil"
           color="neutral"
           variant="ghost"
@@ -655,7 +663,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           @click="runEntryAction(editEntry)"
         />
         <UButton
-          v-if="actionsEntry?.recipeId && !actionsEntry.storage && !actionsEntry.isBase && !actionsMemberName"
+          v-if="actionsEntry && canSendToStock(actionsEntry)"
           label="Mettre au stock"
           icon="i-lucide-archive"
           color="neutral"
@@ -663,7 +671,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           size="lg"
           block
           class="justify-start"
-          @click="runEntryAction(id => sendToStock.open(findMeal(id)))"
+          @click="runEntryAction(sendMealToStock)"
         />
         <!-- `data-copy-control` : sans lui, ce clic annulerait aussitôt la copie (voir cancelCopyOnOutsideClick). -->
         <UButton
@@ -695,6 +703,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     v-model:open="sendToStock.isOpen.value"
     :label="sendToStock.label.value"
     :parts="sendToStock.meal.value?.value ?? 0"
+    :member-name="sendToStock.memberName.value"
     :cook-day="sendToStock.cookDay.value"
     :is-cooked="sendToStock.isCooked.value"
     :existing-storage="sendToStock.surplus.value?.storage"

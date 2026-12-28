@@ -9,6 +9,8 @@ import { dishStorageOf, formatDishDay, formatParts } from '~/utils/preparedDishe
 const props = defineProps<{
   label: string
   parts: number
+  /** Membre du foyer à qui est le repas ; absent pour le compte connecté. */
+  memberName?: string
   /** Jour de cuisine de la fournée du repas, `yyyy-MM-dd`. */
   cookDay: string
   /** La fournée est déjà cuisinée (jour de cuisine passé ou aujourd'hui). */
@@ -46,7 +48,7 @@ const confirm = () => {
     <template #body>
       <div class="flex flex-col gap-4">
         <p class="text-sm text-muted">
-          Le repas est retiré du menu.
+          Le repas est retiré du menu{{ memberName ? ` de ${memberName}` : '' }}.
           <template v-if="isCooked">
             Ses {{ formatParts(parts) }}, cuisinées le {{ formatDishDay(cookDay) }}, sont disponibles tout de suite dans le stock.
           </template>

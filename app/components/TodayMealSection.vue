@@ -4,7 +4,7 @@ import type { MealType } from '~/types/meal'
 import type { MenuEntry } from '~/types/menu'
 import type { TodayMealRow } from '~/types/today'
 import { MEAL_TARGET_TOLERANCE, TARGET_STATUS_COLOR, targetStatus } from '~/utils/dailyTargets'
-import { MENU_MEAL_TYPES } from '~/utils/menuEntries'
+import { canSendToStock, MENU_MEAL_TYPES } from '~/utils/menuEntries'
 import { dishStorageOf } from '~/utils/preparedDishes'
 
 /** Un repas de la liste "Manger" : anneau d'objectif et icône, total, bouton d'ajout et ce qui a été enregistré (modifiable, supprimable). */
@@ -27,9 +27,9 @@ const isOpenable = (entry: MenuEntry) => !!(entry.recipeId || entry.ingredientId
 /** Menu « ⋮ » d'un repas enregistré. */
 const entryActions = (entry: MenuEntry): DropdownMenuItem[][] => [
   [
-    { label: 'Modifier', icon: 'i-lucide-pencil', onSelect: () => emit('edit', entry) },
+    { label: 'Modifier le repas', icon: 'i-lucide-pencil', onSelect: () => emit('edit', entry) },
     // Une recette (pas un plat déjà pris dans le stock) peut partir au stock au lieu d'être mangée.
-    ...(entry.recipeId && !entry.storage && !entry.isBase ? [{ label: 'Mettre au stock', icon: 'i-lucide-archive', onSelect: () => emit('stock', entry) }] : []),
+    ...(canSendToStock(entry) ? [{ label: 'Mettre au stock', icon: 'i-lucide-archive', onSelect: () => emit('stock', entry) }] : []),
   ],
   [{ label: 'Supprimer', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => emit('delete', entry) }],
 ]
@@ -151,7 +151,7 @@ const ringLength = computed(() =>
             </p>
           </template>
         </UPopover>
-        <UDropdownMenu :items="entryActions(entry)" :content="{ align: 'end' }" :ui="{ content: 'w-40' }">
+        <UDropdownMenu :items="entryActions(entry)" :content="{ align: 'end' }" :ui="{ content: 'min-w-40' }">
           <UButton
             icon="i-lucide-ellipsis-vertical"
             color="neutral"

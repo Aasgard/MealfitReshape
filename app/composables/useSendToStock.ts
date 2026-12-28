@@ -8,7 +8,7 @@ import { COOKING_DAYS, recipesToCook } from '~/utils/recipesToCook'
 /**
  * « Mettre au stock » un repas d'une recette, depuis l'accueil ou les menus : le repas quitte le menu et ses parts
  * rejoignent le surplus de sa fournée (voir `sendMealToStock`), ingrédients de la liste de courses compris.
- * `history` : repas chargés autour du repas, assez pour retrouver le jour de cuisine de sa fournée.
+ * `history` : repas de tout le foyer chargés autour du repas, assez pour retrouver le jour de cuisine de sa fournée.
  */
 export const useSendToStock = (history: () => Meal[]) => {
   const toast = useToast()
@@ -17,6 +17,8 @@ export const useSendToStock = (history: () => Meal[]) => {
   const shoppingList = useShoppingList()
 
   const meal = ref<(Meal & RecipeMealSource) | null>(null)
+  /** Membre du foyer à qui est ce repas ; absent pour le compte connecté. */
+  const memberName = ref<string | undefined>(undefined)
   const isOpen = ref(false)
   const isSaving = ref(false)
 
@@ -36,9 +38,10 @@ export const useSendToStock = (history: () => Meal[]) => {
   const surplus = computed(() => meal.value ? findBatchSurplus(dishes.value, meal.value.recipeId, cookDay.value) ?? null : null)
 
   /** Seul un repas d'une recette se met au stock. */
-  const open = (target: Meal | undefined) => {
+  const open = (target: Meal | undefined, owner?: string) => {
     if (target?.category !== 'RECIPE') return
     meal.value = target
+    memberName.value = owner
     isOpen.value = true
   }
 
@@ -73,11 +76,14 @@ export const useSendToStock = (history: () => Meal[]) => {
         actions: [{ label: 'Voir le stock', color: 'neutral', variant: 'outline', onClick: () => { navigateTo('/dashboard/stock') } }],
       })
     } catch (error: any) {
-      toast.add({ title: 'Erreur', description: `« ${recipe.title} » n'a pas pu être mis au stock : ${error.message || 'une erreur est survenue'}.`, color: 'error' })
+      const reason = error?.code === 'permission-denied' && memberName.value
+        ? `vos droits Firestore ne permettent pas de modifier les repas de ${memberName.value}`
+        : error.message || 'une erreur est survenue'
+      toast.add({ title: 'Erreur', description: `« ${recipe.title} » n'a pas pu être mis au stock : ${reason}.`, color: 'error' })
     } finally {
       isSaving.value = false
     }
   }
 
-  return { meal, isOpen, isSaving, cookDay, isCooked, label, surplus, open, confirm }
+  return { meal, memberName, isOpen, isSaving, cookDay, isCooked, label, surplus, open, confirm }
 }

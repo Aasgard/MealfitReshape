@@ -1,8 +1,8 @@
-import { differenceInCalendarDays } from 'date-fns'
+import { differenceInCalendarDays, subDays } from 'date-fns'
 import type { Meal, MealType, RecipeMealSource } from '~/types/meal'
 import { MENU_MEAL_TYPES } from './menuEntries'
 
-/** Une recette cuisinée couvre ses repas du jour même et des 6 jours suivants. */
+/** Une recette cuisinée couvre ses repas du jour de cuisine et des 6 jours suivants. */
 export const COOKING_DAYS = 7
 
 /** Un récipient d'une fournée : les parts d'un repas (jour + ligne du calendrier). */
@@ -17,7 +17,9 @@ export type RecipeToCookPortion = {
 /** Une fournée : une recette cuisinée en une fois pour tous ses repas des jours suivants. */
 export type RecipeToCook = {
   recipeId: string
-  /** Jours où elle est mangée (minuit, heure locale), dans l'ordre, sans doublon ; le premier est le jour où la cuisiner. */
+  /** Jour où la cuisiner (minuit, heure locale) : celui de son premier repas, ou la veille (`Recipe.cookDayBefore`). */
+  cookDay: Date
+  /** Jours où elle est mangée (minuit, heure locale), dans l'ordre, sans doublon. */
   days: Date[]
   /** Somme des parts de ces repas. */
   parts: number
@@ -50,11 +52,24 @@ export function portionsOf(meals: RecipeMeal[]): RecipeToCookPortion[] {
 }
 
 /**
- * Fournées des recettes de `meals`, dans l'ordre de leur jour de cuisine. Une recette est cuisinée à son premier repas,
- * pour tous ses repas des `batchDays` jours à partir de celui-ci (les restes) ; un repas plus tardif lance une nouvelle fournée.
+ * Jour où préparer ce qui est attendu le jour `day` par `meals` : la veille si `dayBefore`, sinon le jour même. Des repas
+ * tous ajoutés au menu après la veille se préparent le jour même : sinon ils n'apparaîtraient à cuisiner aucun jour à venir.
+ */
+export function preparationDay(day: Date, dayBefore: boolean, meals: Meal[]): Date {
+  if (!dayBefore) return day
+  const eve = subDays(day, 1)
+  const addedTooLate = meals.length > 0
+    && meals.every(meal => meal.createdAt && differenceInCalendarDays(meal.createdAt.toDate(), eve) > 0)
+  return addedTooLate ? day : eve
+}
+
+/**
+ * Fournées des recettes de `meals`, dans l'ordre de leur jour de cuisine. Une recette est cuisinée le jour de son
+ * premier repas, ou la veille si `isCookedDayBefore`, pour tous ses repas des `batchDays` jours à partir du jour de cuisine
+ * (les restes) ; un repas plus tardif lance une nouvelle fournée.
  * Les fournées dépendent de celles qui précèdent : `meals` doit remonter assez loin avant la période qui intéresse.
  */
-export function recipesToCook(meals: Meal[], batchDays: number): RecipeToCook[] {
+export function recipesToCook(meals: Meal[], batchDays: number, isCookedDayBefore: (recipeId: string) => boolean): RecipeToCook[] {
   const recipeMeals = meals.filter((meal): meal is RecipeMeal => meal.category === 'RECIPE').sort(chronological)
   const batches: RecipeToCook[] = []
   const currentBatch = new Map<string, RecipeToCook>()
@@ -62,8 +77,9 @@ export function recipesToCook(meals: Meal[], batchDays: number): RecipeToCook[] 
   for (const meal of recipeMeals) {
     const date = meal.date.toDate()
     let batch = currentBatch.get(meal.recipeId)
-    if (!batch || differenceInCalendarDays(date, batch.days[0]!) >= batchDays) {
-      batch = { recipeId: meal.recipeId, days: [], parts: 0, portions: [], meals: [] }
+    if (!batch || differenceInCalendarDays(date, batch.cookDay) >= batchDays) {
+      const sameDay = recipeMeals.filter(other => other.recipeId === meal.recipeId && differenceInCalendarDays(other.date.toDate(), date) === 0)
+      batch = { recipeId: meal.recipeId, cookDay: preparationDay(date, isCookedDayBefore(meal.recipeId), sameDay), days: [], parts: 0, portions: [], meals: [] }
       batches.push(batch)
       currentBatch.set(meal.recipeId, batch)
     }

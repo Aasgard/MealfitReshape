@@ -39,6 +39,8 @@ export interface Recipe {
   prepTime?: number
   /** Durée de cuisson (minutes) */
   cookTime?: number
+  /** À cuisiner la veille de son premier repas (marinade, repos…) ; absent = le jour même. */
+  cookDayBefore?: boolean
   /** Type de repas */
   type?: RecipeType
   /** Niveau de difficulté (ex. "EASY", "MEDIUM", "HARD") */

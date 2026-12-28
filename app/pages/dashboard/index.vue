@@ -13,7 +13,7 @@ import { OUT_OF_PLAN_MEALS, plannedMeals } from '~/utils/dailyTargets'
 import { compareGroceryLines, groceryLineFromItem, MISC_AISLE, type GroceryLine } from '~/utils/groceryList'
 import { buildDayEntries, consumedOfDay, mealSourceOf, MENU_MEAL_TYPES, summarizeDay, UNCOUNTED_MEAL_KEY } from '~/utils/menuEntries'
 import { cookingVersions, withPlannedBases } from '~/utils/cookingVersions'
-import { COOKING_DAYS, portionsOf, recipesToCook, type RecipeToCookPortion } from '~/utils/recipesToCook'
+import { COOKING_DAYS, portionsOf, preparationDay, recipesToCook, type RecipeToCookPortion } from '~/utils/recipesToCook'
 import { baseStockLedger, GRAMS_EPSILON, mealBaseNeeds } from '~/utils/baseStock'
 import { baseYield } from '~/utils/recipeBases'
 import { mealBaseId } from '~/utils/recipeLineSource'
@@ -332,6 +332,9 @@ const cookingDays = (portions: RecipeToCookPortion[], { alwaysShowMeal = false }
   }))
 }
 
+/** La recette (ou la base) se prépare la veille du jour où on en a besoin : réglage de sa fiche. */
+const isCookedDayBefore = (recipeId: string) => !!recipesById.value.get(recipeId)?.cookDayBefore
+
 /**
  * Recettes à cuisiner le jour affiché, en une fois pour leurs repas des 7 jours (parts cumulées). Une recette déjà cuisinée
  * dans les 6 jours précédents, même la semaine d'avant, est un reste ; les recettes supprimées depuis sont ignorées.
@@ -346,9 +349,9 @@ const cookingRecipes = computed<TodayCookingRecipe[]>(() => {
     return parts > PARTS_EPSILON && dish ? { parts, storage: dish.storage } : undefined
   }
 
-  const batches = recipesToCook(upcomingMeals.value.filter(isNotPendingDelete), COOKING_DAYS).flatMap((item) => {
+  const batches = recipesToCook(upcomingMeals.value.filter(isNotPendingDelete), COOKING_DAYS, isCookedDayBefore).flatMap((item) => {
     const recipe = recipesById.value.get(item.recipeId)
-    if (!recipe || differenceInCalendarDays(item.days[0]!, selectedDay.value) !== 0) return []
+    if (!recipe || differenceInCalendarDays(item.cookDay, selectedDay.value) !== 0) return []
     const surplus = withSurplus(recipe.id)
     const versions = cookingVersions(recipe, item.meals, ingredientsById.value)
     // Les parts pour le stock suivent la recette : elles ont leur ligne si aucun repas ne la prend telle quelle.
@@ -389,7 +392,7 @@ const cookingRecipes = computed<TodayCookingRecipe[]>(() => {
     return [{ recipeId: recipe.id, cookDay, title: recipe.title, persons: recipe.persons, imageUrl: recipe.imageUrl, days: [], parts: surplus.parts, surplus }]
   })
 
-  return [...baseItems(batches), ...batches, ...surplusOnly]
+  return [...baseItems(), ...batches, ...surplusOnly]
 })
 
 /**
@@ -403,14 +406,15 @@ const baseCoverage = computed(() => {
   const byId = new Map([...baseStockMeals.value, ...upcomingMeals.value].map(meal => [meal.id, meal]))
   return baseStockLedger(baseStocks.value, [...byId.values()], recipesById.value, ingredientsById.value, baseTodayKey.value).coverage
 })
-function baseItems(batches: TodayCookingRecipe[]): TodayCookingRecipe[] {
+function baseItems(): TodayCookingRecipe[] {
   const cookDay = selectedDayKey.value
   const byBase = new Map<string, { grams: number, for: Set<string> }>()
   const activeMeals = upcomingMeals.value.filter(isNotPendingDelete)
-  /** Ajoute ce que le stock ne couvre pas des bases du repas ; `title` : ce qui les attend. */
-  const addMissing = (meal: Meal, title: string) => {
+  /** Ajoute ce que le stock ne couvre pas des bases du repas ; `title` : ce qui les attend, `isDue` : à préparer ce jour. */
+  const addMissing = (meal: Meal, title: string, isDue: (baseId: string) => boolean = () => true) => {
     const coverage = baseCoverage.value.get(meal.id)
     for (const [baseId, need] of mealBaseNeeds(meal, recipesById.value, ingredientsById.value)) {
+      if (!isDue(baseId)) continue
       const missing = need - (coverage?.get(baseId)?.covered ?? 0)
       if (missing < GRAMS_EPSILON) continue
       const entry = byBase.get(baseId) ?? { grams: 0, for: new Set<string>() }
@@ -419,14 +423,14 @@ function baseItems(batches: TodayCookingRecipe[]): TodayCookingRecipe[] {
       byBase.set(baseId, entry)
     }
   }
-  const toCook = recipesToCook(activeMeals, COOKING_DAYS)
-  // Une fournée en plusieurs versions a plusieurs lignes : ses repas ne comptent qu'une fois.
-  for (const batch of batches.filter(candidate => !candidate.isExtraVersion)) {
-    const item = toCook
-      .find(candidate => candidate.recipeId === batch.recipeId && dayKeyOf(candidate.days[0]!) === cookDay)
-    const batchDays = new Set((item?.days ?? []).map(day => dayKeyOf(day)))
-    const meals = activeMeals.filter(meal => meal.category === 'RECIPE' && meal.recipeId === batch.recipeId && batchDays.has(dayKeyOf(meal.date.toDate())))
-    for (const meal of meals) addMissing(meal, batch.title)
+  // La base se prépare le jour de cuisine du plat, ou la veille si elle le demande.
+  for (const batch of recipesToCook(activeMeals, COOKING_DAYS, isCookedDayBefore)) {
+    const recipe = recipesById.value.get(batch.recipeId)
+    if (!recipe) continue
+    const firstMeals = batch.meals.filter(meal => differenceInCalendarDays(meal.date.toDate(), batch.days[0]!) === 0)
+    for (const meal of batch.meals) {
+      addMissing(meal, recipe.title, baseId => dayKeyOf(preparationDay(batch.cookDay, isCookedDayBefore(baseId), firstMeals)) === cookDay)
+    }
   }
 
   // Bases mangées seules : mêmes fournées de 7 jours que les recettes, à partir de leur premier repas.
@@ -436,10 +440,11 @@ function baseItems(batches: TodayCookingRecipe[]): TodayCookingRecipe[] {
   })
   const soloBatches = recipesToCook(
     soloMeals.map(({ meal, baseId }): Meal => ({
-      id: meal.id, user: meal.user, date: meal.date, mealType: meal.mealType, category: 'RECIPE', recipeId: baseId, value: 1,
+      id: meal.id, user: meal.user, date: meal.date, mealType: meal.mealType, category: 'RECIPE', recipeId: baseId, value: 1, createdAt: meal.createdAt,
     })),
     COOKING_DAYS,
-  ).filter(batch => dayKeyOf(batch.days[0]!) === cookDay)
+    isCookedDayBefore,
+  ).filter(batch => dayKeyOf(batch.cookDay) === cookDay)
   for (const batch of soloBatches) {
     const batchDays = new Set(batch.days.map(day => dayKeyOf(day)))
     for (const { meal, baseId } of soloMeals) {

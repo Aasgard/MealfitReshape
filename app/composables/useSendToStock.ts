@@ -22,13 +22,13 @@ export const useSendToStock = (history: () => Meal[]) => {
   const isOpen = ref(false)
   const isSaving = ref(false)
 
-  /** Jour où se cuisine la fournée d'un repas : le premier jour de celle qui le couvre, sinon le jour du repas. */
+  /** Jour où se cuisine la fournée d'un repas : celui de la fournée qui le couvre, sinon le jour du repas. */
   const cookDayOf = (target: Meal & RecipeMealSource) => {
     const day = target.date.toDate()
-    const batch = recipesToCook(history(), COOKING_DAYS)
+    const batch = recipesToCook(history(), COOKING_DAYS, id => !!recipesById.value.get(id)?.cookDayBefore)
       .filter(item => item.recipeId === target.recipeId && item.days.some(d => differenceInCalendarDays(d, day) === 0))
       .at(-1)
-    return format(batch?.days[0] ?? day, 'yyyy-MM-dd')
+    return format(batch?.cookDay ?? day, 'yyyy-MM-dd')
   }
 
   const cookDay = computed(() => meal.value ? cookDayOf(meal.value) : format(new Date(), 'yyyy-MM-dd'))

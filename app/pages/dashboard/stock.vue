@@ -80,7 +80,7 @@ const { meals: batchMeals } = useHouseholdMealsBetween(() => {
 
 /** Parts des repas des menus cuisinées dans la même fournée qu'un surplus (même recette, même jour de cuisine). */
 const menuPartsByBatch = computed(() => new Map(plannedCookDays.value.length
-  ? recipesToCook(batchMeals.value, COOKING_DAYS).map(item => [`${item.recipeId}|${dayKeyOf(item.days[0]!)}`, item.parts])
+  ? recipesToCook(batchMeals.value, COOKING_DAYS, id => !!recipesById.value.get(id)?.cookDayBefore).map(item => [`${item.recipeId}|${dayKeyOf(item.cookDay)}`, item.parts])
   : []))
 const menuPartsOf = (dish: PreparedDish) =>
   dish.recipeId && dish.batch ? menuPartsByBatch.value.get(`${dish.recipeId}|${dish.batch.cookDay}`) ?? 0 : 0

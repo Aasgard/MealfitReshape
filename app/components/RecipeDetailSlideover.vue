@@ -162,7 +162,7 @@ const swapOf = (line: RecipeIngredientLine, idx: number) => {
   const replacementId = swaps.value[idx]
   const replacement = replacementId ? props.ingredientsById.get(replacementId) : undefined
   if (!replacement) return null
-  const original = line.ingredientRef ? props.ingredientsById.get(line.ingredientRef.id) : undefined
+  const original = props.ingredientsById.get(lineSourceKey(line) ?? '')
   if (!original) return null
   const result = swapForLine(line, original, replacement)
   return result ? { replacement, ...result } : null
@@ -248,13 +248,14 @@ const lines = computed<SheetLine[]>(() => {
       quantityLabel: described?.quantityLabel ?? `${line.quantity}`,
       equivalentLabel: described?.equivalentLabel,
     }
-    // Une ligne de base ouvre la recette de la base : on ne la remplace pas.
+    // Une ligne de base ouvre la recette de la base ; remplacée, elle s'affiche comme un ingrédient remplacé.
     const base = props.ingredientsById.get(lineSourceKey(line) ?? '')?.baseRecipe ?? null
     const key = `${lineSourceKey(line) ?? 'unknown'}-${idx}`
+    const swap = swapOf(line, idx)
     const baseId = baseIdOfKey(lineSourceKey(line))
-    if (baseId) {
-      const adjusted = adjustedById.get(baseId)
-      if (!adjusted) return [{ key, idx, ...original, label: described?.label ?? 'Base introuvable', base, original: null }]
+    const adjusted = baseId ? adjustedById.get(baseId) : undefined
+    if (baseId && !adjusted && !swap) return [{ key, idx, ...original, label: described?.label ?? 'Base introuvable', base, original: null }]
+    if (baseId && adjusted) {
       // Base ajustée sur le repas : la quantité mangée, une seule fois même si la recette la cite sur plusieurs lignes.
       if (shownBases.has(baseId)) return []
       shownBases.add(baseId)
@@ -262,7 +263,6 @@ const lines = computed<SheetLine[]>(() => {
         .map(l => describeRecipeLine(l, props.ingredientsById, factor.value)?.quantityLabel ?? '').join(' + ')
       return [{ ...adjustedLine(adjusted, key, idx), base, planned }]
     }
-    const swap = swapOf(line, idx)
     if (!swap) return [{ key, idx, ...original, base: null, original: null }]
 
     const grams = swap.grams * factor.value
@@ -300,7 +300,7 @@ const openBase = (base: Recipe) => {
   const adjusted = adjustments.value.find(a => a.recipeId === base.id)
   const baseLines = adjusted
     ? [{ recipeRef: { id: base.id } as DocumentReference, quantity: adjusted.quantity, unit: adjusted.unit }]
-    : (shown.value?.ingredients ?? []).filter(line => lineBaseId(line) === base.id)
+    : effectiveLines.value.filter(line => lineBaseId(line) === base.id)
   const { grams, complete } = linesGrams(baseLines, props.ingredientsById)
   const batchGrams = baseYield(base)
   const scale = adjusted ? adjustmentScale.value : factor.value
@@ -338,6 +338,8 @@ const pickSwap = (ingredientId: string) => {
 /**
  * Accès au remplacement : appui long au doigt (un simple toucher ne fait rien, on fait défiler la fiche), clic à la
  * souris, Entrée au clavier. Pendant l'appui, la ligne se remplit pour montrer que l'appui est pris en compte.
+ * Sur une ligne de base, toucher ou cliquer ouvre sa recette : le remplacement passe par l'appui long au doigt, par un
+ * bouton sur la ligne sinon. Une base ajustée sur le repas ne se remplace pas : sa quantité est déjà celle du repas.
  */
 const isTouch = useMediaQuery('(pointer: coarse)')
 const LONG_PRESS_MS = 450
@@ -345,6 +347,11 @@ const pressedIdx = ref<number | null>(null)
 let pressTimer: ReturnType<typeof setTimeout> | undefined
 let pressOrigin: { x: number; y: number } | null = null
 let lastPointerType: string | null = null
+/** L'appui long vient d'ouvrir le remplacement : le clic émis au relâchement ne doit pas ouvrir la base. */
+let longPressed = false
+
+const canSwapBase = (line: SheetLine) => !!line.base && line.planned === undefined
+const hasSwappableBase = computed(() => lines.value.some(canSwapBase))
 
 const cancelPress = () => {
   clearTimeout(pressTimer)
@@ -353,12 +360,14 @@ const cancelPress = () => {
 }
 const onLinePointerDown = (event: PointerEvent, idx: number) => {
   lastPointerType = event.pointerType
+  longPressed = false
   if (event.pointerType !== 'touch') return
   cancelPress()
   pressedIdx.value = idx
   pressOrigin = { x: event.clientX, y: event.clientY }
   pressTimer = setTimeout(() => {
     pressedIdx.value = null
+    longPressed = true
     navigator.vibrate?.(10)
     openSwap(idx)
   }, LONG_PRESS_MS)
@@ -370,6 +379,12 @@ const onLineClick = (idx: number) => {
   const fromTouch = lastPointerType === 'touch'
   lastPointerType = null
   if (!fromTouch) openSwap(idx)
+}
+const onBaseClick = (event: MouseEvent, line: SheetLine) => {
+  // `detail` vaut 0 pour un clic au clavier, qui ne suit jamais un appui long.
+  const ignored = longPressed && event.detail !== 0
+  longPressed = false
+  if (!ignored && line.base) openBase(line.base)
 }
 onBeforeUnmount(cancelPress)
 
@@ -682,7 +697,9 @@ const editRecipe = async () => {
             </div>
           </div>
           <p v-if="lines.length" class="-mt-1 mb-2 text-xs text-dimmed">
-            {{ isTouch ? 'Appui long' : 'Clic' }} sur un ingrédient pour le remplacer à kcal égales.
+            <template v-if="!hasSwappableBase">{{ isTouch ? 'Appui long' : 'Clic' }} sur un ingrédient pour le remplacer à kcal égales.</template>
+            <template v-else-if="isTouch">Appui long sur un ingrédient ou une base pour le remplacer à kcal égales.</template>
+            <template v-else>Clic sur un ingrédient, ou sur <UIcon name="i-lucide-arrow-left-right" class="inline-block size-3 align-middle" aria-label="le bouton Remplacer" /> pour une base, pour le remplacer à kcal égales.</template>
           </p>
           <ul v-if="lines.length" class="rounded-lg border border-default bg-elevated overflow-hidden">
             <li
@@ -691,18 +708,32 @@ const editRecipe = async () => {
               class="flex items-stretch border-b border-default last:border-b-0"
             >
               <!--
-                Ligne de base : un simple toucher ouvre sa recette dans la fiche (retour en tête), on ne la remplace pas.
+                Ligne de base : un simple toucher ouvre sa recette dans la fiche (retour en tête), un appui long la remplace.
                 Ajustée sur le repas : la quantité mangée en indigo, avec ce que prévoyait la recette en dessous.
               -->
               <button
                 v-if="line.base || line.planned !== undefined"
                 type="button"
-                class="group flex min-w-0 flex-1 flex-col gap-0.5 px-3 py-2.5 text-start transition-colors hover:bg-accented/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                class="group relative flex min-w-0 flex-1 select-none flex-col gap-0.5 overflow-hidden [-webkit-touch-callout:none] px-3 py-2.5 text-start transition-colors hover:bg-accented/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
                 :aria-label="`Ouvrir la base ${line.label}, ${line.quantityLabel}${line.planned ? `, prévu ${line.planned}` : line.planned === null ? ', ajoutée au repas' : ''}`"
                 :disabled="!line.base"
-                @click="line.base && openBase(line.base)"
+                @pointerdown="canSwapBase(line) && onLinePointerDown($event, line.idx)"
+                @pointermove="onLinePointerMove"
+                @pointerup="cancelPress"
+                @pointercancel="cancelPress"
+                @pointerleave="cancelPress"
+                @contextmenu.prevent
+                @click="onBaseClick($event, line)"
               >
-                <span class="flex items-center justify-between gap-3">
+                <span
+                  v-if="canSwapBase(line)"
+                  aria-hidden="true"
+                  class="pointer-events-none absolute inset-0 origin-left bg-primary/10 motion-reduce:transition-none"
+                  :class="pressedIdx === line.idx
+                    ? 'scale-x-100 transition-transform duration-[450ms] ease-linear'
+                    : 'scale-x-0 transition-none'"
+                />
+                <span class="relative flex items-center justify-between gap-3">
                   <span class="flex min-w-0 items-center gap-1.5">
                     <UIcon name="i-lucide-cooking-pot" class="size-3.5 shrink-0 group-hover:text-primary" :class="line.planned !== undefined ? 'text-primary' : 'text-muted'" aria-hidden="true" />
                     <span class="text-sm font-medium text-highlighted truncate group-hover:text-primary">{{ line.label }}</span>
@@ -758,6 +789,18 @@ const editRecipe = async () => {
                   <MacroDeltaLabels :delta="line.original.delta" class="shrink-0" />
                 </span>
               </button>
+              <UButton
+                v-if="canSwapBase(line) && !isTouch"
+                icon="i-lucide-arrow-left-right"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                :aria-label="`Remplacer ${line.label}`"
+                :title="`Remplacer ${line.label}`"
+                aria-haspopup="dialog"
+                class="shrink-0 self-center me-1"
+                @click="openSwap(line.idx)"
+              />
               <UButton
                 v-if="line.original"
                 icon="i-lucide-undo-2"

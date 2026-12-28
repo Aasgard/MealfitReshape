@@ -4,6 +4,7 @@ import { useCurrentUser } from 'vuefire'
 import type { Ingredient } from '~/types/ingredient'
 import type { RecipeIngredientLine } from '~/types/recipe'
 import { baseYield } from '~/utils/recipeBases'
+import { lineSourceKey } from '~/utils/recipeLineSource'
 import { describeRecipeLine } from '~/utils/recipeNutrition'
 import {
   canReplaceWith,
@@ -19,7 +20,7 @@ import {
  * kcal restent listés en fin, grisés, pour qu'on comprenne leur absence.
  */
 const props = defineProps<{
-  line: Pick<RecipeIngredientLine, 'ingredientRef' | 'unit' | 'quantity'> | null
+  line: Pick<RecipeIngredientLine, 'ingredientRef' | 'recipeRef' | 'unit' | 'quantity'> | null
   ingredientsById: Map<string, Ingredient>
   /** Parts affichées ÷ parts de la recette : les poids proposés sont ceux à peser. */
   factor: number
@@ -45,7 +46,7 @@ watch(open, (isOpen) => {
   if (isOpen) search.value = ''
 })
 
-const original = computed(() => (props.line?.ingredientRef ? props.ingredientsById.get(props.line.ingredientRef.id) : undefined))
+const original = computed(() => (props.line ? props.ingredientsById.get(lineSourceKey(props.line) ?? '') : undefined))
 const sourceIssue = computed(() => (props.line ? swapSourceIssue(props.line, original.value) : null))
 
 const originalSummary = computed(() => {
@@ -93,7 +94,10 @@ const categoryLabel = computed(() => original.value?.category?.label)
 const sameCategory = computed(() =>
   categoryId.value ? candidates.value.filter(c => c.grams != null && c.ingredient.category?.id === categoryId.value).sort(byMacroGap) : []
 )
-const bases = computed(() => candidates.value.filter(c => c.grams != null && c.ingredient.baseRecipe).sort(byMacroGap))
+/** Bases proposées pour un ingrédient ; à la place d'une base, elles sont déjà le groupe de même catégorie. */
+const bases = computed(() =>
+  original.value?.baseRecipe ? [] : candidates.value.filter(c => c.grams != null && c.ingredient.baseRecipe).sort(byMacroGap)
+)
 const others = computed(() =>
   candidates.value.filter(c => c.grams != null && !c.ingredient.baseRecipe && (!categoryId.value || c.ingredient.category?.id !== categoryId.value)).sort(byMacroGap)
 )
@@ -101,7 +105,7 @@ const withoutKcal = computed(() => candidates.value.filter(c => c.grams == null)
 
 const groups = computed(() =>
   [
-    { key: 'same', title: categoryLabel.value ? `Même catégorie · ${categoryLabel.value}` : 'Même catégorie', items: sameCategory.value },
+    { key: 'same', title: original.value?.baseRecipe ? 'Bases maison' : categoryLabel.value ? `Même catégorie · ${categoryLabel.value}` : 'Même catégorie', items: sameCategory.value },
     { key: 'bases', title: 'Bases maison', items: bases.value },
     { key: 'others', title: sameCategory.value.length || bases.value.length ? 'Autres ingrédients' : null, items: others.value },
   ].filter(group => group.items.length)

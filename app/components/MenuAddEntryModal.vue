@@ -1023,6 +1023,8 @@ const onSubmit = () => {
     :ui="{
       content: 'sm:max-w-md',
       wrapper: 'flex-1 min-w-0',
+      // Titre court : la croix reste hors du flux, pour laisser toute la largeur à la ligne des restes du jour.
+      close: 'absolute',
       footer: 'gap-2',
       body: hasOwnScroll ? 'flex flex-col overflow-hidden' : 'flex flex-col',
     }"

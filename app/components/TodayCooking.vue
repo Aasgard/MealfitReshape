@@ -36,12 +36,35 @@ const sections = computed(() => [
 
 /** « Pas cuisinée hier ? » : seulement tant qu'elle n'est pas cochée. */
 const isOverdue = (recipe: TodayCookingRecipe) => !!recipe.isLate && !recipe.isCooked
-const cookedLabel = (recipe: TodayCookingRecipe) => recipe.base ? 'Préparée' : 'Cuisinée'
+
+/**
+ * Actions d'une ligne : la cocher, et en faire plus pour le stock. Pas de surplus pour une base (elle se range au stock
+ * depuis sa fiche, en grammes), une autre version d'une fournée déjà listée, ou une recette déjà cuisinée.
+ */
+const actionItems = (recipe: TodayCookingRecipe) => [
+  recipe.isCooked
+    ? { label: recipe.base ? 'Remettre à préparer' : 'Remettre à cuisiner', icon: 'i-lucide-undo-2', onSelect: () => emit('cooked', recipe) }
+    : { label: recipe.base ? 'Marquer comme préparée' : 'Marquer comme cuisinée', icon: 'i-lucide-check', onSelect: () => emit('cooked', recipe) },
+  ...(recipe.base || recipe.isExtraVersion || recipe.isCooked
+    ? []
+    : [{
+        label: recipe.surplus ? 'Modifier le surplus pour le stock' : 'En faire plus pour le stock',
+        icon: recipe.surplus ? 'i-lucide-archive' : 'i-lucide-package-plus',
+        onSelect: () => emit('surplus', recipe),
+      }]),
+]
 
 /** Écart de la fournée, toutes versions comprises, à des recettes entières ; `null` quand le compte est rond. */
 const gapOf = (recipe: TodayCookingRecipe) =>
   recipe.base || recipe.isExtraVersion ? null : wholeRecipeGap(recipe.batchParts ?? recipe.parts, recipe.persons)
 const hasSeveralVersions = (recipe: TodayCookingRecipe) => Math.abs((recipe.batchParts ?? recipe.parts) - recipe.parts) > 1e-6
+/** Détail de l'écart. Ex : « 0,75 recette : la recette fait 4 parts ». */
+const gapLabel = (recipe: TodayCookingRecipe) => {
+  const gap = gapOf(recipe)
+  if (!gap) return undefined
+  const total = hasSeveralVersions(recipe) ? `${formatParts(recipe.batchParts!)} toutes versions comprises, ` : ''
+  return `${total}${formatNumber(gap.recipes)} recette${gap.recipes >= 2 ? 's' : ''} : la recette fait ${formatParts(recipe.persons!)}`
+}
 </script>
 
 <template>
@@ -63,11 +86,11 @@ const hasSeveralVersions = (recipe: TodayCookingRecipe) => Math.abs((recipe.batc
           class="divide-y divide-default"
           :class="section.key === 'done' && 'border-t border-default'"
         >
-          <!-- Le bouton du stock est à côté de la zone cliquable, pas dedans : un <button> ne peut pas en contenir un autre. -->
+          <!-- Le menu d'actions est à côté de la zone cliquable, pas dedans : un <button> ne peut pas en contenir un autre. -->
           <li v-for="recipe in section.recipes" :key="`${recipe.cookDay}|${recipe.recipeId}|${recipe.base ? 'base' : recipe.version?.key ?? ''}`" class="flex items-center">
             <button
               type="button"
-              class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 p-4 pe-2 text-start transition-colors hover:bg-elevated/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+              class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 p-4 pe-1 text-start transition-colors hover:bg-elevated/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
               :class="recipe.isCooked && 'opacity-60'"
               @click="emit('open', recipe.recipeId, recipe.parts, recipe.version?.baseAdjustments)"
             >
@@ -90,102 +113,77 @@ const hasSeveralVersions = (recipe: TodayCookingRecipe) => Math.abs((recipe.batc
                   <UIcon name="i-lucide-cooking-pot" class="mt-px size-3.5 shrink-0" aria-hidden="true" />
                   <span class="min-w-0 break-words tabular-nums">{{ recipe.version.label }}</span>
                 </p>
-                <!--
-                  Un bloc insécable par jour : un retour à la ligne commence toujours par un jour.
-                  Chaque bloc porte son « · » devant lui ; la marge négative pousse celui d'un début de ligne hors du cadre, qui le masque.
-                  Le surplus pour le stock ferme la ligne, comme un récipient de plus.
-                -->
-                <!-- Base à préparer : les plats qui l'attendent, faute d'assez en stock. -->
-                <span v-if="recipe.base" class="mt-0.5 block truncate text-xs text-dimmed">
-                  Base pour {{ recipe.base.for.join(', ') }}
-                </span>
-                <span v-else class="mt-0.5 block overflow-hidden text-xs text-dimmed">
-                  <span class="-ms-3 flex flex-wrap items-center gap-x-1 gap-y-0.5">
-                    <span
-                      v-for="day in recipe.days"
-                      :key="day.key"
-                      class="inline-flex items-center gap-1 whitespace-nowrap"
-                    >
-                      <span class="w-2 text-center" aria-hidden="true">·</span>
-                      <span>{{ day.label }}</span>
+                <div class="mt-0.5 flex items-start justify-between gap-2">
+                  <!--
+                    Un bloc insécable par jour : un retour à la ligne commence toujours par un jour.
+                    Chaque bloc porte son « · » devant lui ; la marge négative pousse celui d'un début de ligne hors du cadre, qui le masque.
+                    Le surplus pour le stock ferme la ligne, comme un récipient de plus.
+                  -->
+                  <!-- Base à préparer : les plats qui l'attendent, faute d'assez en stock. -->
+                  <span v-if="recipe.base" class="block min-w-0 flex-1 truncate text-xs text-dimmed">
+                    Base pour {{ recipe.base.for.join(', ') }}
+                  </span>
+                  <span v-else class="block min-w-0 flex-1 overflow-hidden text-xs text-dimmed">
+                    <span class="-ms-3 flex flex-wrap items-center gap-x-1 gap-y-0.5">
                       <span
-                        v-for="portion in day.portions"
-                        :key="portion.key"
-                        class="inline-flex items-center gap-0.5"
+                        v-for="day in recipe.days"
+                        :key="day.key"
+                        class="inline-flex items-center gap-1 whitespace-nowrap"
                       >
-                        <UIcon
-                          v-if="portion.meal"
-                          :name="portion.meal.icon"
-                          class="size-3.5 shrink-0"
-                          :title="portion.meal.label"
-                          aria-hidden="true"
-                        />
-                        <span v-if="portion.meal" class="sr-only">{{ portion.meal.label }}</span>
-                        <span class="font-semibold tabular-nums text-muted">{{ formatNumber(portion.parts) }}</span>
+                        <span class="w-2 text-center" aria-hidden="true">·</span>
+                        <span>{{ day.label }}</span>
+                        <span
+                          v-for="portion in day.portions"
+                          :key="portion.key"
+                          class="inline-flex items-center gap-0.5"
+                        >
+                          <UIcon
+                            v-if="portion.meal"
+                            :name="portion.meal.icon"
+                            class="size-3.5 shrink-0"
+                            :title="portion.meal.label"
+                            aria-hidden="true"
+                          />
+                          <span v-if="portion.meal" class="sr-only">{{ portion.meal.label }}</span>
+                          <span class="font-semibold tabular-nums text-muted">{{ formatNumber(portion.parts) }}</span>
+                        </span>
+                      </span>
+                      <span v-if="recipe.surplus" class="inline-flex items-center gap-1 whitespace-nowrap text-primary">
+                        <span class="w-2 text-center text-dimmed" aria-hidden="true">·</span>
+                        <UIcon :name="dishStorageOf(recipe.surplus.storage).icon" class="size-3.5 shrink-0" aria-hidden="true" />
+                        <span>Stock</span>
+                        <span class="font-semibold tabular-nums">{{ formatNumber(recipe.surplus.parts) }}</span>
                       </span>
                     </span>
-                    <span v-if="recipe.surplus" class="inline-flex items-center gap-1 whitespace-nowrap text-primary">
-                      <span class="w-2 text-center text-dimmed" aria-hidden="true">·</span>
-                      <UIcon :name="dishStorageOf(recipe.surplus.storage).icon" class="size-3.5 shrink-0" aria-hidden="true" />
-                      <span>Stock</span>
-                      <span class="font-semibold tabular-nums">{{ formatNumber(recipe.surplus.parts) }}</span>
-                    </span>
                   </span>
-                </span>
+                  <!-- Prévue hier et pas cochée, comme un plat oublié au congélateur dans « Décongeler ». -->
+                  <p v-if="isOverdue(recipe)" class="shrink-0 text-xs text-warning">
+                    Pas faite hier ?
+                  </p>
+                </div>
               </div>
-              <!-- Prévue hier et pas cochée, comme un plat oublié au congélateur dans « Décongeler ». -->
-              <div v-if="isOverdue(recipe)" class="flex shrink-0 flex-col items-end text-warning">
-                <p class="flex items-center gap-1 text-sm font-semibold tabular-nums">
-                  <UIcon name="i-lucide-triangle-alert" class="size-3.5 shrink-0" aria-hidden="true" />
-                  {{ recipe.base ? formatBaseGrams(recipe.base.grams) : formatParts(recipe.parts) }}
-                </p>
-                <p class="text-xs">
-                  Pas faite hier ?
-                </p>
-              </div>
-              <p v-else-if="recipe.base" class="shrink-0 text-sm font-semibold tabular-nums text-highlighted">
+              <!--
+                À hauteur du menu : les grammes d'une base, ou le total des parts quand il ne fait pas un nombre entier de
+                recettes (ex. 3 parts d'une recette de 4 ; détail en infobulle). Sinon, les parts de chaque jour suffisent.
+              -->
+              <p v-if="recipe.base" class="shrink-0 text-sm font-semibold tabular-nums text-highlighted">
                 {{ formatBaseGrams(recipe.base.grams) }}
               </p>
-              <!-- Alerte condensée : les parts ne font pas un nombre entier de recettes (ex. 3 parts d'une recette de 4). -->
-              <div v-else-if="gapOf(recipe)" class="flex shrink-0 flex-col items-end text-warning" :title="hasSeveralVersions(recipe) ? `${formatParts(recipe.batchParts!)} toutes versions comprises ; la recette fait ${formatParts(recipe.persons!)}` : `La recette fait ${formatParts(recipe.persons!)}`">
-                <p class="flex items-center gap-1 text-sm font-semibold tabular-nums">
-                  <UIcon name="i-lucide-triangle-alert" class="size-3.5 shrink-0" aria-hidden="true" />
-                  {{ formatParts(recipe.parts) }}
-                </p>
-                <p class="text-xs tabular-nums">
-                  {{ formatNumber(gapOf(recipe)!.recipes) }} recette{{ gapOf(recipe)!.recipes >= 2 ? 's' : '' }}{{ hasSeveralVersions(recipe) ? ' en tout' : '' }}<span class="sr-only"> de {{ formatParts(recipe.persons!) }} : pas un nombre entier</span>
-                </p>
-              </div>
-              <p v-else class="shrink-0 text-sm font-semibold tabular-nums text-highlighted">
-                {{ formatParts(recipe.parts) }}
+              <p v-else-if="gapOf(recipe)" class="flex shrink-0 items-center gap-1 text-sm font-semibold tabular-nums text-warning" :title="gapLabel(recipe)">
+                <span aria-hidden="true">x {{ formatNumber(recipe.parts) }}</span>
+                <UIcon name="i-lucide-triangle-alert" class="size-3.5 shrink-0" aria-hidden="true" />
+                <span class="sr-only">{{ formatParts(recipe.parts) }}, {{ gapLabel(recipe) }}</span>
               </p>
             </button>
-            <!-- Une base se range au stock depuis sa fiche, en grammes : pas de surplus en parts. Un seul bouton par fournée, tant qu'elle est à faire. -->
-            <span v-if="recipe.base || recipe.isExtraVersion || recipe.isCooked" class="size-8 shrink-0" aria-hidden="true" />
-            <UTooltip v-else :text="recipe.surplus ? 'Modifier le surplus pour le stock' : 'En faire plus pour le stock'">
+            <UDropdownMenu :items="actionItems(recipe)" :content="{ align: 'end' }">
               <UButton
-                :icon="recipe.surplus ? 'i-lucide-archive' : 'i-lucide-package-plus'"
-                :color="recipe.surplus ? 'primary' : 'neutral'"
+                icon="i-lucide-ellipsis-vertical"
+                :color="isOverdue(recipe) ? 'warning' : 'neutral'"
                 variant="ghost"
-                class="shrink-0"
-                :class="!recipe.surplus && 'text-dimmed'"
-                :aria-label="recipe.surplus
-                  ? `Modifier le surplus de ${recipe.title} pour le stock (${formatParts(recipe.surplus.parts)})`
-                  : `En faire plus pour le stock : ${recipe.title}`"
-                @click="emit('surplus', recipe)"
+                class="me-1.5 shrink-0"
+                :aria-label="`Actions pour ${recipe.title}`"
               />
-            </UTooltip>
-            <UTooltip :text="recipe.isCooked ? `${cookedLabel(recipe)} : appuyer pour annuler` : `Marquer comme ${cookedLabel(recipe).toLowerCase()}`">
-              <UButton
-                :icon="recipe.isCooked ? 'i-lucide-circle-check-big' : 'i-lucide-circle'"
-                :color="recipe.isCooked ? 'primary' : isOverdue(recipe) ? 'warning' : 'neutral'"
-                variant="ghost"
-                class="me-2 shrink-0"
-                :aria-pressed="recipe.isCooked"
-                :aria-label="`${cookedLabel(recipe)} : ${recipe.title}`"
-                @click="emit('cooked', recipe)"
-              />
-            </UTooltip>
+            </UDropdownMenu>
           </li>
         </TransitionGroup>
         <button

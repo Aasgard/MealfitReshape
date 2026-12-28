@@ -8,6 +8,7 @@ import { baseIdOfKey, baseKey, lineBaseId, lineSourceKey } from '~/utils/recipeL
 import type { MealBaseAdjustment } from '~/types/meal'
 import { adjustmentsAfterBaseSwaps } from '~/utils/mealBaseAdjustments'
 import { baseYield, basesContaining, linesGrams, recipesUsingBase } from '~/utils/recipeBases'
+import { wholeRecipeGap } from '~/utils/preparedDishes'
 import { recipeDifficultyColor, recipeDifficultyLabel } from '~/utils/recipeDifficulty'
 import { describeRecipeLine, macrosForRecipe } from '~/utils/recipeNutrition'
 import { formatKitchenGrams, nearestUnitLabel, roundKitchenGrams, swapForLine } from '~/utils/ingredientSwap'
@@ -139,6 +140,8 @@ const resetParts = () => {
 }
 const isAdjusted = computed(() => Math.abs(displayedParts.value - initialParts.value) > 1e-6)
 const isScaled = computed(() => displayedParts.value !== persons.value)
+/** Les parts à préparer ne font pas un nombre entier de recettes (ex. 6,5 parts d'une recette de 4). */
+const isPartialRecipe = computed(() => !!wholeRecipeGap(displayedParts.value, persons.value))
 
 /** Parts d'un plat ; poids préparé d'une base (×2 = deux fois son rendement), ou le multiple sans rendement. */
 const formatParts = (parts: number) => {
@@ -682,7 +685,8 @@ const editRecipe = async () => {
         />
 
         <!-- Repas / difficulté / parts / temps : une seule ligne étirée sur toute la largeur ; un libellé trop long se tronque.
-             Le badge des parts part d'une base fixe pour que le variateur ne décale pas ses voisins. -->
+             Les parts sont celles prévues par la recette ; celles à préparer se lisent sur le variateur des ingrédients.
+             Le badge est coloré quand elles n'en sont pas un multiple. -->
         <div class="flex items-center gap-1.5 *:min-w-0 *:grow *:justify-center">
           <UBadge
             v-if="shown?.type"
@@ -703,12 +707,12 @@ const editRecipe = async () => {
           />
           <UBadge
             :icon="isBase ? 'i-lucide-weight' : 'i-lucide-users'"
-            :label="formatParts(displayedParts)"
-            :title="isBase ? (isScaled ? 'Quantité à préparer' : 'Rendement') : undefined"
-            :color="isScaled ? 'primary' : 'neutral'"
+            :label="formatParts(persons)"
+            :title="`${isBase ? 'Rendement de la recette' : 'Parts prévues par la recette'}${isPartialRecipe ? ` ; ${formatParts(displayedParts)} n'en font pas un nombre entier` : ''}`"
+            :color="isPartialRecipe ? 'primary' : 'neutral'"
             variant="subtle"
             size="sm"
-            class="basis-22 shrink-0 tabular-nums"
+            class="shrink-0 tabular-nums"
           />
           <UBadge
             v-if="shown?.prepTime != null"
@@ -752,20 +756,21 @@ const editRecipe = async () => {
 
         <!-- Ingrédients -->
         <div>
-          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
-            <div class="flex items-center gap-2">
+          <div class="flex items-center justify-between gap-3 mb-3">
+            <div class="flex min-w-0 items-center gap-2">
               <UIcon name="i-lucide-list" class="size-3.5 text-muted shrink-0" />
               <p class="text-xs text-dimmed font-medium uppercase tracking-wide">Ingrédients</p>
             </div>
             <!-- Recalcule seulement les quantités affichées : le repas, la recette et le stock ne changent pas.
-                 Le lien de retour garde sa place une fois masqué pour que le variateur ne bouge pas sous le doigt. -->
-            <div class="flex items-center gap-2">
+                 Le retour est une icône : avec un libellé, le variateur passerait à la ligne sur téléphone. -->
+            <div class="flex shrink-0 items-center gap-1">
               <UButton
-                :label="`Revenir à ${formatParts(initialParts)}`"
+                icon="i-lucide-rotate-ccw"
+                :aria-label="`Revenir à ${formatParts(initialParts)}`"
+                :title="`Revenir à ${formatParts(initialParts)}`"
                 color="neutral"
-                variant="link"
-                size="xs"
-                class="tabular-nums"
+                variant="ghost"
+                size="sm"
                 :class="{ invisible: !isAdjusted }"
                 @click="resetParts"
               />

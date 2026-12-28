@@ -2,6 +2,7 @@
 import { useMediaQuery } from '@vueuse/core'
 import type { Recipe } from '~/types/recipe'
 import type { IngredientMacros } from '~/utils/ingredientNutrition'
+import type { RecipeContents } from '~/utils/recipeBases'
 import { nextSort, type SortOption, type SortState } from '~/utils/listSort'
 import { recipeDifficultyRank, recipeSortOption, recipeTotalTime, type RecipeSortKey } from '~/utils/recipeSort'
 import { isBaseRecipe, recipeTypeIcon, recipeTypeLabel } from '~/utils/recipeType'
@@ -18,6 +19,8 @@ const props = defineProps<{
   recipes: Recipe[]
   /** Macros par part, par id de recette ; `null` = valeurs non calculables. */
   macrosById: Map<string, IngredientMacros | null>
+  /** Nombre d'ingrédients (bases dépliées) et bases, par id de recette. */
+  contentsById: Map<string, RecipeContents>
   /** Le compte connecté peut modifier et supprimer la recette ; sinon seul « Dupliquer » reste. */
   canEdit: (recipe: Recipe) => boolean
   loading?: boolean
@@ -59,6 +62,7 @@ const COMPACT_TIMES = [
   { key: 'cookTime', icon: 'i-lucide-cooking-pot', label: 'Cuisson' },
 ] as const
 const macrosOf = (recipe: Recipe) => props.macrosById.get(recipe.id) ?? null
+const contentsOf = (recipe: Recipe) => props.contentsById.get(recipe.id) ?? null
 
 /** Jauge compacte de difficulté : 1 à 3 barres remplies aux couleurs de la difficulté (libellé en infobulle). */
 const DIFFICULTY_BAR_COLOR_CLASS = {
@@ -197,6 +201,11 @@ const skeletonRows = computed(() => Array.from({ length: props.loading ? 10 : 0 
                 >
                   {{ recipe.title }}
                 </button>
+                <!-- À côté du titre et non dans la colonne Ingrédients, masquée sous xl. -->
+                <span v-if="contentsOf(recipe)?.baseCount" class="inline-flex shrink-0" :title="contentsOf(recipe)!.baseTitle">
+                  <UIcon name="i-lucide-cooking-pot" class="size-3.5 text-muted" aria-hidden="true" />
+                  <span class="sr-only">{{ contentsOf(recipe)!.baseTitle }}</span>
+                </span>
               </div>
             </td>
 
@@ -263,7 +272,7 @@ const skeletonRows = computed(() => Array.from({ length: props.loading ? 10 : 0 
             </td>
 
             <td class="hidden xl:table-cell pl-2 pr-5 py-2 text-right tabular-nums" :class="valueClass('ingredients')">
-              <template v-if="recipe.ingredients?.length">{{ recipe.ingredients.length }}</template>
+              <template v-if="contentsOf(recipe)?.ingredientCount">{{ contentsOf(recipe)!.ingredientCount }}</template>
               <span v-else class="text-dimmed font-normal">—</span>
             </td>
 
@@ -299,6 +308,7 @@ const skeletonRows = computed(() => Array.from({ length: props.loading ? 10 : 0 
           :aria-label="[
             `Voir le détail de ${recipe.title}`,
             macrosOf(recipe) ? `${round(macrosOf(recipe)!.calories)} kcal ${isBaseRecipe(recipe) ? 'pour 100 g' : 'par part'}` : null,
+            contentsOf(recipe)?.baseTitle,
           ].filter(Boolean).join(', ')"
           @click="emit('select', recipe)"
         >
@@ -336,6 +346,11 @@ const skeletonRows = computed(() => Array.from({ length: props.loading ? 10 : 0 
                   {{ recipe[time.key] }} min
                 </span>
               </template>
+              <!-- En toutes lettres : ici, la marmite veut déjà dire « cuisson ». Sous sm, sur sa propre ligne (plus bas). -->
+              <template v-if="contentsOf(recipe)?.baseCount">
+                <span v-if="recipe.type || recipeTotalTime(recipe) != null" aria-hidden="true" class="hidden sm:inline text-dimmed">·</span>
+                <span class="hidden sm:inline shrink-0 whitespace-nowrap">{{ contentsOf(recipe)!.baseLabel }}</span>
+              </template>
             </span>
 
             <span class="ml-auto flex items-center gap-2 shrink-0">
@@ -355,6 +370,9 @@ const skeletonRows = computed(() => Array.from({ length: props.loading ? 10 : 0 
               <span v-else class="text-dimmed">Valeurs non renseignées</span>
             </span>
           </span>
+
+          <!-- Sur téléphone, les temps et les macros remplissent la seconde ligne : les bases passent dessous, nommées. -->
+          <span v-if="contentsOf(recipe)?.baseCount" class="sm:hidden truncate text-xs text-muted">{{ contentsOf(recipe)!.baseTitle }}</span>
         </button>
 
         <div class="flex items-center pl-1 pr-2">

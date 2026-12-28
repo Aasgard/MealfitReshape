@@ -9,7 +9,7 @@ import { formatRecipeTitles } from '~/utils/recipeUsage'
 import { matchesSearch } from '~/utils/search'
 import { recipeTagKey, recipeTagVocabulary } from '~/utils/recipeTags'
 import { macrosForRecipe } from '~/utils/recipeNutrition'
-import { recipeIngredientIds, recipesUsingBase, withRecipeBases } from '~/utils/recipeBases'
+import { recipeBaseIds, recipeContents, recipeIngredientIds, recipesUsingBase, withRecipeBases } from '~/utils/recipeBases'
 import type { IngredientMacros } from '~/utils/ingredientNutrition'
 import { sortList, type SortState } from '~/utils/listSort'
 import { DEFAULT_RECIPE_SORT, RECIPE_MENU_SORT_OPTIONS, recipeSortValue, type RecipeSortKey } from '~/utils/recipeSort'
@@ -90,7 +90,21 @@ const ingredientOptions = computed(() => {
     .map(i => ({ id: i.id, label: i.label }))
     .sort((a, b) => a.label.localeCompare(b.label, 'fr'))
 })
-/** Une recette doit contenir tous les ingrédients sélectionnés. */
+/** Bases utilisées par au moins une recette, imbriquées comprises, sous leur clé `recipe:<id>`. */
+const baseOptions = computed(() => {
+  const usedIds = new Set((recipes.value ?? []).flatMap(r => [...recipeBaseIds(r, recipesById.value)]))
+  return [...usedIds]
+    .map(id => ({ id: baseKey(id), label: recipesById.value.get(id)!.title }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'fr'))
+})
+/** Menu des ingrédients, suivis des bases maison ; sans base utilisée, un seul groupe sans titre. */
+const contentOptions = computed(() => (baseOptions.value.length
+  ? [
+      [{ type: 'label' as const, label: 'Ingrédients' }, ...ingredientOptions.value.map(i => ({ ...i, icon: 'i-lucide-carrot' }))],
+      [{ type: 'label' as const, label: 'Bases maison' }, ...baseOptions.value.map(b => ({ ...b, icon: 'i-lucide-cooking-pot' }))],
+    ]
+  : [ingredientOptions.value]))
+/** Une recette doit contenir tous les ingrédients et toutes les bases (clés `recipe:<id>`) sélectionnés. */
 const selectedIngredientIds = ref<string[]>([])
 
 /** Tags du foyer, du plus utilisé au moins utilisé ; le filtre n'apparaît que s'il y en a. */
@@ -147,7 +161,10 @@ const filteredRecipes = computed(() => {
     const matchesType = selectedTypes.value.length === 0 || (!!r.type && selectedTypes.value.includes(r.type))
     const matchesIngredients = selectedIngredientIds.value.length === 0 || (() => {
       // Les ingrédients des bases comptent : un plat aux pickles d'oignons « contient » de l'oignon.
-      const ids = recipeIngredientIds(r, recipesById.value)
+      const ids = new Set([
+        ...recipeIngredientIds(r, recipesById.value),
+        ...[...recipeBaseIds(r, recipesById.value)].map(baseKey),
+      ])
       return selectedIngredientIds.value.every(id => ids.has(id))
     })()
     const matchesTags = selectedTagKeys.value.length === 0 || (() => {
@@ -157,7 +174,7 @@ const filteredRecipes = computed(() => {
     return matchesQuery && matchesType && matchesIngredients && matchesTags && matchesBook
   })
 
-  return sortList(list, r => recipeSortValue(r, sort.value.key, recipeMacrosById.value.get(r.id) ?? null), sort.value.direction, r => r.title)
+  return sortList(list, r => recipeSortValue(r, sort.value.key, recipeMacrosById.value.get(r.id) ?? null, recipeContentsById.value.get(r.id)?.ingredientCount ?? 0), sort.value.direction, r => r.title)
 })
 
 const viewMode = useViewMode('recipes')
@@ -187,6 +204,11 @@ const recipeMacrosById = computed(() => new Map<string, IngredientMacros | null>
     const hasMacros = macros.calories > 0 || macros.protein > 0 || macros.carbohydrates > 0 || macros.fat > 0
     return [r.id, hasMacros ? macros : null]
   })
+))
+
+/** Nombre d'ingrédients (bases dépliées) et bases de chaque recette, pour le tri et les deux vues. */
+const recipeContentsById = computed(() => new Map(
+  (recipes.value ?? []).map(r => [r.id, recipeContents(r, recipesById.value)])
 ))
 
 const recipeListHeaderLabel = computed(() => {
@@ -465,11 +487,11 @@ const confirmDeleteRecipe = () => {
               <div class="flex flex-col sm:flex-row gap-3 lg:min-w-0 lg:flex-1 2xl:flex-none">
                 <USelectMenu
                   v-model="selectedIngredientIds"
-                  :items="ingredientOptions"
+                  :items="contentOptions"
                   value-key="id"
                   multiple
                   placeholder="Tous les ingrédients"
-                  :search-input="{ placeholder: 'Rechercher un ingrédient...' }"
+                  :search-input="{ placeholder: baseOptions.length ? 'Rechercher un ingrédient ou une base...' : 'Rechercher un ingrédient...' }"
                   icon="i-lucide-carrot"
                   class="w-full sm:min-w-0 sm:flex-1 2xl:w-64 2xl:flex-none"
                 />
@@ -565,6 +587,7 @@ const confirmDeleteRecipe = () => {
             v-model:sort="sort"
             :recipes="filteredRecipes"
             :macros-by-id="recipeMacrosById"
+            :contents-by-id="recipeContentsById"
             :can-edit="canEdit"
             :loading="recipesLoading"
             @select="selectRecipe"
@@ -598,6 +621,7 @@ const confirmDeleteRecipe = () => {
                 v-for="recipe in filteredRecipes"
                 :key="recipe.id"
                 :recipe="recipe"
+                :contents="recipeContentsById.get(recipe.id)!"
                 :ingredients-by-id="ingredientsById"
                 :editable="canEdit(recipe)"
                 @select="selectRecipe(recipe)"

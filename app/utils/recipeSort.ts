@@ -43,10 +43,11 @@ export function recipeTotalTime(recipe: Recipe): number | null {
 }
 
 /**
- * Valeur triée pour un critère ; `macros` = macros par part (`null` si non calculables).
+ * Valeur triée pour un critère ; `macros` = macros par part (`null` si non calculables), `ingredientCount` = nombre
+ * d'ingrédients affiché, bases dépliées (voir `recipeContents`).
  * `null` range la recette en fin de liste, quel que soit le sens.
  */
-export function recipeSortValue(recipe: Recipe, key: RecipeSortKey, macros: IngredientMacros | null): SortValue {
+export function recipeSortValue(recipe: Recipe, key: RecipeSortKey, macros: IngredientMacros | null, ingredientCount: number): SortValue {
   switch (key) {
     case 'title': return recipe.title
     case 'type': {
@@ -57,7 +58,7 @@ export function recipeSortValue(recipe: Recipe, key: RecipeSortKey, macros: Ingr
     case 'time': return recipeTotalTime(recipe)
     case 'prepTime': return recipe.prepTime ?? null
     case 'cookTime': return recipe.cookTime ?? null
-    case 'ingredients': return recipe.ingredients?.length || null
+    case 'ingredients': return ingredientCount || null
     case 'ratio': return proteinShare(macros)
     default: return macros?.[key] ?? null
   }

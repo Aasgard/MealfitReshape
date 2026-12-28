@@ -174,6 +174,30 @@ export function recipeBaseIds(recipe: Recipe, recipesById: Map<string, Recipe>, 
   return ids
 }
 
+/** Ce qu'une recette contient, tel que l'affichent les cartes et la liste. */
+export interface RecipeContents {
+  /** Ingrédients différents, ceux des bases compris : un ingrédient du plat et de sa base compte une fois. */
+  ingredientCount: number
+  /** Bases mises directement dans la recette (pas celles imbriquées dans ses bases). */
+  baseCount: number
+  /** « 2 bases » ; vide sans base. */
+  baseLabel: string
+  /** « Bases : Mayonnaise, Pickles d'oignons », pour l'infobulle et les lecteurs d'écran ; vide sans base. */
+  baseTitle: string
+}
+
+export function recipeContents(recipe: Recipe, recipesById: Map<string, Recipe>): RecipeContents {
+  const baseIds = [...new Set((recipe.ingredients ?? []).map(lineBaseId).filter((id): id is string => !!id))]
+  const plural = baseIds.length > 1 ? 's' : ''
+  const names = baseIds.map(id => recipesById.get(id)?.title ?? 'base introuvable')
+  return {
+    ingredientCount: recipeIngredientIds(recipe, recipesById).size,
+    baseCount: baseIds.length,
+    baseLabel: baseIds.length ? `${baseIds.length} base${plural}` : '',
+    baseTitle: baseIds.length ? `Base${plural} : ${names.join(', ')}` : '',
+  }
+}
+
 /** Recettes qui utilisent directement la base. */
 export const recipesUsingBase = (recipes: Recipe[], baseId: string): Recipe[] =>
   recipes.filter(r => r.id !== baseId && (r.ingredients ?? []).some(line => lineBaseId(line) === baseId))

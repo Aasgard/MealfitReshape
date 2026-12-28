@@ -2,12 +2,15 @@
 import type { Recipe } from '~/types/recipe'
 import type { Ingredient } from '~/types/ingredient'
 import { isBaseRecipe, recipeTypeIcon, recipeTypeLabel } from '~/utils/recipeType'
+import type { RecipeContents } from '~/utils/recipeBases'
 import { baseKey } from '~/utils/recipeLineSource'
 import { recipeDifficultyColor, recipeDifficultyLabel } from '~/utils/recipeDifficulty'
 import { macrosForRecipe } from '~/utils/recipeNutrition'
 
 const props = withDefaults(defineProps<{
   recipe: Recipe
+  /** Nombre d'ingrédients (bases dépliées) et bases de la recette. */
+  contents: RecipeContents
   /** Ingrédients résolus (id document → Ingredient) pour calculer les macros cumulées de la recette. */
   ingredientsById?: Map<string, Ingredient>
   /** Le compte connecté peut modifier et supprimer la recette ; sinon seul « Dupliquer » reste. */
@@ -32,7 +35,7 @@ const personsLabel = computed(() => (isBase.value
   ? (props.recipe.yieldGrams ? `${props.recipe.yieldGrams.toLocaleString('fr-FR')} g` : '— g')
   : `${props.recipe.persons ?? 1}`))
 
-const ingredientCount = computed(() => props.recipe.ingredients?.length ?? 0)
+const ingredientCount = computed(() => props.contents.ingredientCount)
 const ingredientCountLabel = computed(() => ingredientCount.value
   ? `${ingredientCount.value} ingrédient${ingredientCount.value > 1 ? 's' : ''}`
   : 'Aucun ingrédient')
@@ -155,6 +158,17 @@ const actionItems = computed(() => (props.editable
           variant="subtle"
           size="sm"
         />
+        <UBadge
+          v-if="contents.baseCount"
+          icon="i-lucide-cooking-pot"
+          color="primary"
+          variant="subtle"
+          size="sm"
+          :title="contents.baseTitle"
+        >
+          <span aria-hidden="true">{{ contents.baseLabel }}</span>
+          <span class="sr-only">{{ contents.baseTitle }}</span>
+        </UBadge>
       </div>
     </div>
   </div>

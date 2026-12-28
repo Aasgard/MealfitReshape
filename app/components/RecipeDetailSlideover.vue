@@ -5,7 +5,6 @@ import type { Recipe, RecipeIngredientLine } from '~/types/recipe'
 import type { Ingredient } from '~/types/ingredient'
 import { isBaseRecipe, recipeTypeIcon, recipeTypeLabel } from '~/utils/recipeType'
 import { baseIdOfKey, baseKey, lineBaseId, lineSourceKey } from '~/utils/recipeLineSource'
-import { baseAdjustmentDelta } from '~/utils/mealBaseAdjustments'
 import type { MealBaseAdjustment } from '~/types/meal'
 import { baseYield, basesContaining, linesGrams, recipesUsingBase } from '~/utils/recipeBases'
 import { recipeDifficultyColor, recipeDifficultyLabel } from '~/utils/recipeDifficulty'
@@ -174,9 +173,54 @@ const swapOf = (line: RecipeIngredientLine, idx: number) => {
   return result ? { replacement, ...result } : null
 }
 
-/** Lignes de la recette telles que cuisinées : un remplaçant compte pour son poids en grammes. */
+/**
+ * Ajustements du repas, valables pour la recette reçue seulement (pas pour une base ouverte depuis la fiche).
+ */
+const adjustments = computed(() => (trail.value.length || !props.baseAdjustments?.length || !props.parts ? [] : props.baseAdjustments))
+watch([() => props.baseAdjustments, () => props.parts], () => {
+  swaps.value = {}
+})
+
+/** Ligne à cuisiner, avant remplacement. */
+interface SourceLine {
+  /** Index dans la recette ; à la suite pour une base ajoutée au repas. */
+  idx: number
+  line: RecipeIngredientLine
+  /** Base ajustée sur le repas : les lignes que prévoyait la recette, aucune pour une base ajoutée. */
+  plannedLines?: RecipeIngredientLine[]
+}
+
+/**
+ * Lignes de la recette, bases ajustées du repas comprises : la quantité mangée y remplace celle de la recette, une
+ * seule fois même si la base est citée sur plusieurs lignes, puis viennent les bases ajoutées. Tout est ramené aux
+ * parts de la recette (un ajustement est enregistré pour les parts du repas) : `factor` vaut pour chaque ligne.
+ */
+const sourceLines = computed<SourceLine[]>(() => {
+  const recipeLines = shown.value?.ingredients ?? []
+  const adjustedLine = (adjusted: MealBaseAdjustment): RecipeIngredientLine => ({
+    recipeRef: { id: adjusted.recipeId } as DocumentReference,
+    quantity: (adjusted.quantity * persons.value) / props.parts!,
+    ...(adjusted.unit ? { unit: adjusted.unit } : {}),
+  })
+  const adjustedById = new Map(adjustments.value.map(a => [a.recipeId, a]))
+  const seen = new Set<string>()
+  const result = recipeLines.flatMap<SourceLine>((line, idx) => {
+    const baseId = lineBaseId(line)
+    const adjusted = baseId ? adjustedById.get(baseId) : undefined
+    if (!baseId || !adjusted) return [{ idx, line }]
+    if (seen.has(baseId)) return []
+    seen.add(baseId)
+    return [{ idx, line: adjustedLine(adjusted), plannedLines: recipeLines.filter(l => lineBaseId(l) === baseId) }]
+  })
+  adjustments.value.forEach((adjusted, i) => {
+    if (!seen.has(adjusted.recipeId)) result.push({ idx: recipeLines.length + i, line: adjustedLine(adjusted), plannedLines: [] })
+  })
+  return result
+})
+
+/** Lignes telles que cuisinées : un remplaçant compte pour son poids en grammes. */
 const effectiveLines = computed<RecipeIngredientLine[]>(() =>
-  (shown.value?.ingredients ?? []).map((line, idx) => {
+  sourceLines.value.map(({ line, idx }) => {
     const swap = swapOf(line, idx)
     if (!swap) return line
     const baseId = baseIdOfKey(swap.replacement.id)
@@ -186,23 +230,10 @@ const effectiveLines = computed<RecipeIngredientLine[]>(() =>
   })
 )
 
-/** Pour une part d'un plat ; pour 100 g d'une base (rien sans rendement). */
-/**
- * Ajustements du repas, valables pour la recette reçue seulement (pas pour une base ouverte depuis la fiche), et
- * remis à l'échelle des parts affichées : enregistrés pour les parts du repas.
- */
-const adjustments = computed(() => (trail.value.length || !props.baseAdjustments?.length || !props.parts ? [] : props.baseAdjustments))
-const adjustmentScale = computed(() => (props.parts ? displayedParts.value / props.parts : 1))
-
 /** Pour une part d'un plat (bases ajustées du repas comprises) ; pour 100 g d'une base (rien sans rendement). */
 const macros = computed(() => {
   const total = macrosForRecipe(effectiveLines.value, props.ingredientsById, persons.value)
-  if (!isBase.value) {
-    if (!adjustments.value.length || !shown.value || !props.parts) return total
-    const delta = baseAdjustmentDelta(shown.value, props.parts, adjustments.value, props.ingredientsById)
-    const perPart = (n: number, d: number) => Math.max(0, n + d / props.parts!)
-    return { calories: perPart(total.calories, delta.calories), protein: perPart(total.protein, delta.protein), carbohydrates: perPart(total.carbohydrates, delta.carbohydrates), fat: perPart(total.fat, delta.fat) }
-  }
+  if (!isBase.value) return total
   const grams = yieldGrams.value
   if (!grams) return { calories: 0, protein: 0, carbohydrates: 0, fat: 0 }
   const per100 = (n: number) => (n * 100) / grams
@@ -226,95 +257,65 @@ interface SheetLine {
   original: null | { label: string, quantityLabel: string, equivalentLabel?: string, delta: { carbohydrates: number, protein: number, fat: number } }
   /** Base ajustée sur le repas : ce que prévoyait la recette, `null` pour une base ajoutée au repas. */
   planned?: string | null
+  /** Ligne de base remplaçable : il en faut une quantité (une base retirée du repas n'a rien à remplacer). */
+  swappable?: boolean
 }
 
-/** Ligne d'une base ajustée sur le repas : la quantité mangée, à l'échelle des parts affichées. */
-const adjustedLine = (adjusted: MealBaseAdjustment, key: string, idx: number) => {
-  const line = { recipeRef: { id: adjusted.recipeId } as DocumentReference, quantity: adjusted.quantity, ...(adjusted.unit ? { unit: adjusted.unit } : {}) }
-  const described = describeRecipeLine(line, props.ingredientsById, adjustmentScale.value)
+const lines = computed<SheetLine[]>(() => sourceLines.value.map(({ line, idx, plannedLines }) => {
+  const sourceKey = lineSourceKey(line)
+  const isBaseSource = !!baseIdOfKey(sourceKey)
+  const described = describeRecipeLine(line, props.ingredientsById, factor.value)
+  const original = {
+    label: described?.label ?? (isBaseSource ? 'Base introuvable' : 'Ingrédient introuvable'),
+    quantityLabel: described?.quantityLabel ?? `${line.quantity}`,
+    equivalentLabel: described?.equivalentLabel,
+  }
+  const key = `${sourceKey ?? 'unknown'}-${idx}`
+  const swap = swapOf(line, idx)
+  if (!swap) {
+    return {
+      key,
+      idx,
+      ...original,
+      // Une ligne de base ouvre la recette de la base ; remplacée, elle s'affiche comme un ingrédient remplacé.
+      base: props.ingredientsById.get(sourceKey ?? '')?.baseRecipe ?? null,
+      original: null,
+      swappable: line.quantity > 0,
+      ...(plannedLines
+        ? { planned: plannedLines.map(l => describeRecipeLine(l, props.ingredientsById, factor.value)?.quantityLabel ?? '').join(' + ') || null }
+        : {}),
+    }
+  }
+
+  const grams = swap.grams * factor.value
   return {
     key,
     idx,
-    label: described?.label ?? 'Base introuvable',
-    quantityLabel: described?.quantityLabel ?? `${adjusted.quantity}`,
-    equivalentLabel: described?.equivalentLabel,
-    original: null,
-  }
-}
-
-const lines = computed<SheetLine[]>(() => {
-  const recipe = shown.value
-  if (!recipe?.ingredients?.length) return []
-  const adjustedById = new Map(adjustments.value.map(a => [a.recipeId, a]))
-  const shownBases = new Set<string>()
-  const result = recipe.ingredients.flatMap<SheetLine>((line, idx) => {
-    const described = describeRecipeLine(line, props.ingredientsById, factor.value)
-    const original = {
-      label: described?.label ?? 'Ingrédient introuvable',
-      quantityLabel: described?.quantityLabel ?? `${line.quantity}`,
-      equivalentLabel: described?.equivalentLabel,
-    }
-    // Une ligne de base ouvre la recette de la base ; remplacée, elle s'affiche comme un ingrédient remplacé.
-    const base = props.ingredientsById.get(lineSourceKey(line) ?? '')?.baseRecipe ?? null
-    const key = `${lineSourceKey(line) ?? 'unknown'}-${idx}`
-    const swap = swapOf(line, idx)
-    const baseId = baseIdOfKey(lineSourceKey(line))
-    const adjusted = baseId ? adjustedById.get(baseId) : undefined
-    if (baseId && !adjusted && !swap) return [{ key, idx, ...original, label: described?.label ?? 'Base introuvable', base, original: null }]
-    if (baseId && adjusted) {
-      // Base ajustée sur le repas : la quantité mangée, une seule fois même si la recette la cite sur plusieurs lignes.
-      if (shownBases.has(baseId)) return []
-      shownBases.add(baseId)
-      const planned = recipe.ingredients!.filter(l => lineBaseId(l) === baseId)
-        .map(l => describeRecipeLine(l, props.ingredientsById, factor.value)?.quantityLabel ?? '').join(' + ')
-      return [{ ...adjustedLine(adjusted, key, idx), base, planned }]
-    }
-    if (!swap) return [{ key, idx, ...original, base: null, original: null }]
-
-    const grams = swap.grams * factor.value
-    return [{
-      key,
-      idx,
-      // Remplacé par une base : la ligne ouvre sa préparation, comme une ligne de base.
-      base: swap.replacement.baseRecipe ?? null,
-      label: swap.replacement.label,
-      quantityLabel: formatKitchenGrams(grams),
-      equivalentLabel: nearestUnitLabel(swap.replacement, grams) ?? undefined,
-      original: {
-        ...original,
-        delta: {
-          carbohydrates: swap.delta.carbohydrates * factor.value,
-          protein: swap.delta.protein * factor.value,
-          fat: swap.delta.fat * factor.value,
-        },
+    // Remplacé par une base : la ligne ouvre sa préparation, comme une ligne de base.
+    base: swap.replacement.baseRecipe ?? null,
+    label: swap.replacement.label,
+    quantityLabel: formatKitchenGrams(grams),
+    equivalentLabel: nearestUnitLabel(swap.replacement, grams) ?? undefined,
+    original: {
+      ...original,
+      delta: {
+        carbohydrates: swap.delta.carbohydrates * factor.value,
+        protein: swap.delta.protein * factor.value,
+        fat: swap.delta.fat * factor.value,
       },
-    }]
-  })
-  // Bases ajoutées au repas, absentes de la recette : à la suite des ingrédients.
-  for (const adjusted of adjustments.value) {
-    if (shownBases.has(adjusted.recipeId) || recipe.ingredients.some(l => lineBaseId(l) === adjusted.recipeId)) continue
-    const base = props.ingredientsById.get(baseKey(adjusted.recipeId))?.baseRecipe ?? null
-    result.push({ ...adjustedLine(adjusted, `added-${adjusted.recipeId}`, -1), base, planned: null })
+    },
+    swappable: true,
   }
-  return result
-})
+}))
 
 /**
- * Ouvre une base sur la quantité que demande la recette affichée, aux parts affichées : toutes ses lignes réunies, ou
- * la quantité ajustée sur le repas, plus ce qu'elle remplace sur la fiche. Sans rendement ou sans poids connu, la base s'ouvre sur sa propre quantité.
+ * Ouvre une base sur la quantité que demande la fiche, aux parts affichées : toutes ses lignes réunies, ajustements du
+ * repas et remplacements compris. Sans rendement ou sans poids connu, la base s'ouvre sur sa propre quantité.
  */
 const openBase = (base: Recipe) => {
-  const adjusted = adjustments.value.find(a => a.recipeId === base.id)
-  const adjustedLines = adjusted
-    ? [{ recipeRef: { id: base.id } as DocumentReference, quantity: adjusted.quantity, unit: adjusted.unit }]
-    : []
-  // Ajustée, la quantité du repas remplace les lignes de la recette ; seules s'y ajoutent celles d'un remplacement.
-  const recipeLines = effectiveLines.value.filter((line, idx) => lineBaseId(line) === base.id && (!adjusted || swaps.value[idx]))
-  const fromMeal = linesGrams(adjustedLines, props.ingredientsById)
-  const fromRecipe = linesGrams(recipeLines, props.ingredientsById)
-  const grams = fromMeal.grams * adjustmentScale.value + fromRecipe.grams * factor.value
+  const { grams, complete } = linesGrams(effectiveLines.value.filter(line => lineBaseId(line) === base.id), props.ingredientsById)
   const batchGrams = baseYield(base)
-  openRecipe(base, batchGrams && fromMeal.complete && fromRecipe.complete && grams > 0 ? grams / batchGrams : null)
+  openRecipe(base, batchGrams && complete && grams > 0 ? (grams * factor.value) / batchGrams : null)
 }
 
 const variantNote = computed(() => {
@@ -331,7 +332,7 @@ const unswap = (idx: number) => {
 /** Ligne dont on choisit le remplaçant. */
 const swapIdx = ref<number | null>(null)
 const swapOpen = ref(false)
-const swapLine = computed(() => (swapIdx.value == null ? null : shown.value?.ingredients?.[swapIdx.value] ?? null))
+const swapLine = computed(() => (swapIdx.value == null ? null : sourceLines.value.find(source => source.idx === swapIdx.value)?.line ?? null))
 /** Dans une base, celles qui la contiennent (et elle-même) ne peuvent pas remplacer un de ses ingrédients. */
 const excludedBaseKeys = computed(() => (isBase.value && shown.value
   ? new Set([...basesContaining(allRecipes.value, shown.value.id)].map(baseKey))
@@ -349,7 +350,7 @@ const pickSwap = (ingredientId: string) => {
  * Accès au remplacement : appui long au doigt (un simple toucher ne fait rien, on fait défiler la fiche), clic à la
  * souris, Entrée au clavier. Pendant l'appui, la ligne se remplit pour montrer que l'appui est pris en compte.
  * Sur une ligne de base, toucher ou cliquer ouvre sa recette : le remplacement passe par l'appui long au doigt, par un
- * bouton sur la ligne sinon. Une base ajustée sur le repas ne se remplace pas : sa quantité est déjà celle du repas.
+ * bouton sur la ligne sinon. Une base ajustée sur le repas se remplace à partir de la quantité ajustée.
  */
 const isTouch = useMediaQuery('(pointer: coarse)')
 const LONG_PRESS_MS = 450
@@ -360,7 +361,7 @@ let lastPointerType: string | null = null
 /** L'appui long vient d'ouvrir le remplacement : le clic émis au relâchement ne doit pas ouvrir la base. */
 let longPressed = false
 
-const canSwapBase = (line: SheetLine) => !!line.base && line.planned === undefined
+const canSwapBase = (line: SheetLine) => !!line.base && !!line.swappable
 const hasSwappableBase = computed(() => lines.value.some(canSwapBase))
 
 const cancelPress = () => {
@@ -763,7 +764,7 @@ const editRecipe = async () => {
                   </span>
                   <MacroDeltaLabels :delta="line.original.delta" class="shrink-0" />
                 </span>
-                <span v-if="line.planned !== undefined" class="ps-5 text-xs tabular-nums text-dimmed">
+                <span v-if="line.planned !== undefined" class="relative ps-5 text-xs tabular-nums text-dimmed">
                   {{ line.planned ? `Ajustée sur ce repas · la recette prévoit ${line.planned}` : 'Ajoutée à ce repas' }}
                 </span>
               </button>

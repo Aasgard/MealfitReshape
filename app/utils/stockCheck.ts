@@ -1,9 +1,11 @@
+import type { DocumentReference } from 'firebase/firestore'
 import type { Meal } from '~/types/meal'
 import type { ShoppingItem, ShoppingMealInclusion } from '~/types/shoppingList'
 import { plannedMealKey } from './plannedMealRows'
 import { gramsPerPiece, ingredientAmount, mealDay, OUTSIDE_RECIPE_SOURCE, piecesFor, recipeBatches } from './shoppingList'
 import type { ShoppingCatalog } from './shoppingPlan'
 import { expandRecipeLines } from './recipeBases'
+import { mealBaseId } from './recipeLineSource'
 
 /**
  * « Vérifier un article » : ce que les repas planifiés vont encore consommer d'un ingrédient, d'aujourd'hui à la fin de
@@ -94,6 +96,22 @@ export function stockNeeds(
     else if (meal.category === 'INGREDIENT') {
       const date = mealDay(meal)
       if (!inDays(date)) continue
+      // Base mangée seule : ses ingrédients, au prorata des grammes mangés.
+      const baseId = mealBaseId(meal)
+      if (baseId) {
+        const baseLine = { recipeRef: { id: baseId } as DocumentReference, quantity: meal.quantity }
+        for (const line of expandRecipeLines([baseLine], catalog.recipesById, skipped)) {
+          if (!line.ingredientRef) continue
+          add(line.ingredientRef.id, line.unit ?? null, line.quantity, {
+            id: `${plannedMealKey(meal)}|${date}`,
+            date,
+            label: catalog.recipesById.get(baseId)?.title ?? OUTSIDE_RECIPE_SOURCE,
+            kind: 'recipe',
+            origin: originOf(meal.id),
+          })
+        }
+        continue
+      }
       add(meal.ingredientId, meal.unitId ?? null, meal.quantity, {
         id: `${plannedMealKey(meal)}|${date}`,
         date,

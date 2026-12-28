@@ -29,7 +29,7 @@ const entryActions = (entry: MenuEntry): DropdownMenuItem[][] => [
   [
     { label: 'Modifier', icon: 'i-lucide-pencil', onSelect: () => emit('edit', entry) },
     // Une recette (pas un plat déjà pris dans le stock) peut partir au stock au lieu d'être mangée.
-    ...(entry.recipeId && !entry.storage ? [{ label: 'Mettre au stock', icon: 'i-lucide-archive', onSelect: () => emit('stock', entry) }] : []),
+    ...(entry.recipeId && !entry.storage && !entry.isBase ? [{ label: 'Mettre au stock', icon: 'i-lucide-archive', onSelect: () => emit('stock', entry) }] : []),
   ],
   [{ label: 'Supprimer', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => emit('delete', entry) }],
 ]

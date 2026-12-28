@@ -7,6 +7,8 @@ import { ingredientUnit, macrosForQuantity, scaleMacros, type IngredientMacros }
 import { dayKeyOf, DAYS_PER_WEEK } from './menuWeek'
 import { formatParts, PARTS_EPSILON } from './preparedDishes'
 import { macrosForRecipe } from './recipeNutrition'
+import { baseYield } from './recipeBases'
+import { mealBaseId } from './recipeLineSource'
 import { baseAdjustmentDelta, baseAdjustmentLabel } from './mealBaseAdjustments'
 import { mealDay } from './shoppingList'
 
@@ -115,9 +117,14 @@ export function buildRecipeDraft(
   })
 }
 
-/** Repas pour `quantity` grammes d'un ingrédient (`unitId` `null`) ou `quantity` fois l'une de ses unités ; `null` si non calculable. */
+/**
+ * Repas pour `quantity` grammes d'un ingrédient (`unitId` `null`) ou `quantity` fois l'une de ses unités ; `null` si non
+ * calculable. Une base mangée seule (son ingrédient virtuel) ouvre sa recette, et reste affichée sans valeurs connues.
+ */
 export function buildIngredientDraft(ingredient: Ingredient, unitId: string | null, quantity: number): MenuEntryDraft | null {
+  const base = ingredient.baseRecipe
   const macros = macrosForQuantity(ingredient, unitId, quantity)
+    ?? (base ? { calories: 0, protein: 0, carbohydrates: 0, fat: 0 } : null)
   if (!macros) return null
 
   const unit = unitId == null ? undefined : ingredientUnit(ingredient, unitId)
@@ -127,6 +134,16 @@ export function buildIngredientDraft(ingredient: Ingredient, unitId: string | nu
     : unit.label.trim().toLowerCase() === 'ml' && unit.value === 1
       ? `${formatQuantity(quantity)} ml`
       : `${formatQuantity(quantity)} × ${unit.label}`
+  if (base) {
+    const yieldGrams = baseYield(base)
+    return draftFromMacros(ingredient.label, macros, {
+      recipeId: base.id,
+      isBase: true,
+      quantityLabel,
+      // Fournées, pour que la fiche s'ouvre sur les grammes du repas.
+      ...(yieldGrams && unitId == null ? { parts: quantity / yieldGrams } : {}),
+    })
+  }
   return draftFromMacros(ingredient.label, macros, { ingredientId: ingredient.id, quantityLabel })
 }
 
@@ -223,7 +240,7 @@ export function entryFromMeal(
 
   return {
     id: meal.id,
-    label: meal.category === 'RECIPE' ? 'Recette introuvable' : 'Aliment introuvable',
+    label: meal.category === 'RECIPE' || mealBaseId(meal) ? 'Recette introuvable' : 'Aliment introuvable',
     kcal: 0,
     carbohydrates: 0,
     protein: 0,

@@ -4,6 +4,7 @@ import type { Meal } from '~/types/meal'
 import type { Recipe } from '~/types/recipe'
 import { baseGrams, plannedBases } from './mealBaseAdjustments'
 import { MENU_MEAL_TYPES } from './menuEntries'
+import { mealBaseId } from './recipeLineSource'
 import { mealDay } from './shoppingList'
 
 /** En dessous, deux quantités en grammes sont égales. */
@@ -12,10 +13,16 @@ export const GRAMS_EPSILON = 0.5
 /**
  * Grammes de chaque base qu'un repas mange : ce que la recette prévoit pour ses parts, remplacé par la quantité saisie
  * sur le repas quand elle a été ajustée (ou ajoutée). Seules les bases directement dans la recette comptent : une base
- * dans une base est déjà dans le bocal de celle-ci.
+ * dans une base est déjà dans le bocal de celle-ci. Une base mangée seule compte pour ses grammes.
  */
 export function mealBaseNeeds(meal: Meal, recipesById: Map<string, Recipe>, ingredientsById: Map<string, Ingredient>): Map<string, number> {
   const needs = new Map<string, number>()
+  const soloBaseId = mealBaseId(meal)
+  if (soloBaseId && meal.category === 'INGREDIENT') {
+    const grams = baseGrams(soloBaseId, meal.unitId ?? undefined, meal.quantity, ingredientsById) ?? 0
+    if (grams >= GRAMS_EPSILON) needs.set(soloBaseId, grams)
+    return needs
+  }
   if (meal.category !== 'RECIPE') return needs
   const recipe = recipesById.get(meal.recipeId)
   if (!recipe) return needs

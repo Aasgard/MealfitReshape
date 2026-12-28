@@ -9,8 +9,8 @@ import { compareDishes, dishStorageOf, formatDishDay, formatParts, isDishPlanned
 import { gramsForUnit, ingredientUnitGroups, ML_UNIT_ID, offersMlUnit } from '~/utils/ingredientNutrition'
 import { parseNonNegativeNumber, parsePositiveNumber } from '~/utils/numberInput'
 import { isBaseRecipe, MEAL_RECIPE_TYPES, recipeTypeLabel, type RecipeType } from '~/utils/recipeType'
-import { recipeBaseIds, recipeIngredientIds } from '~/utils/recipeBases'
-import { baseKey } from '~/utils/recipeLineSource'
+import { baseYield, recipeBaseIds, recipeIngredientIds } from '~/utils/recipeBases'
+import { baseIdOfKey, baseKey } from '~/utils/recipeLineSource'
 import { baseGrams, plannedBases, type PlannedBase } from '~/utils/mealBaseAdjustments'
 import { DAILY_TARGET_TOLERANCE, type DailyTargets } from '~/utils/dailyTargets'
 import { matchesSearch } from '~/utils/search'
@@ -20,7 +20,7 @@ import { isCompletePer100, readingsForQuantity, scannedProductFromOff, scannedPr
 
 /**
  * Modale d'ajout d'un repas dans une case du calendrier (jour + type de repas, fixés par le parent) :
- * des parts d'un plat du stock (déjà préparé), une recette de la base (en nombre de parts), un ingrédient de la base
+ * des parts d'un plat du stock (déjà préparé), une recette (en nombre de parts, ou en grammes pour une recette de base mangée seule), un ingrédient de la base
  * (en grammes ou en unité), ou des macros brutes avec un libellé, saisies, tirées d'un produit scanné ou estimées par Claude (Scan My Meal). Émet un `MealSource` ; le parent l'enregistre dans la case.
  * Avec `initialSource`, la modale sert à modifier ce repas : elle s'ouvre pré-remplie.
  */
@@ -98,8 +98,12 @@ const submitted = ref(false)
 const shortRecipeTypeLabel = (type: string) => type === 'BREAKFAST' ? 'Petit déj' : recipeTypeLabel(type)
 const recipeTypeFilterOptions = MEAL_RECIPE_TYPES.map(t => ({ value: t, label: shortRecipeTypeLabel(t) }))
 
-/** Recettes qu'on sert en repas : une base (pickles, sauce) n'y entre qu'à travers les plats qui l'utilisent. */
-const mealRecipes = computed(() => props.recipes.filter(r => !isBaseRecipe(r)))
+/**
+ * Recettes de base (pickles, sauce) dans la liste, pour en manger une seule : masquées par défaut, elles s'ajoutent d'habitude
+ * à un plat (voir « Bases du plat » plus bas).
+ */
+const showBases = ref(false)
+const listedRecipes = computed(() => showBases.value ? props.recipes : props.recipes.filter(r => !isBaseRecipe(r)))
 const recipesById = computed(() => new Map(props.recipes.map(r => [r.id, r])))
 
 /** Filtres cumulatifs de la liste des recettes : l'un des types choisis, tous les ingrédients et tous les tags choisis. Vides = pas de filtre. */
@@ -187,6 +191,29 @@ const stepParts = (direction: 1 | -1) => {
   parts.value = Math.max(PARTS_STEP, parts.value + direction * PARTS_STEP)
 }
 
+/** Une base mangée seule se compte en grammes : 100 g par défaut, la quantité dont la liste donne les valeurs. */
+const DEFAULT_BASE_GRAMS = 100
+const baseMealGrams = ref(String(DEFAULT_BASE_GRAMS))
+const baseMealGramsValue = computed(() => parsePositiveNumber(baseMealGrams.value))
+const isBaseSelected = computed(() => isBaseRecipe(selectedRecipe.value))
+const buildBaseDraft = (recipe: Recipe, grams: number) => {
+  const ingredient = props.ingredientsById.get(baseKey(recipe.id))
+  return ingredient ? buildIngredientDraft(ingredient, null, grams) : null
+}
+// Sans recette choisie, la quantité n'est plus affichée : elle ne doit pas continuer à peser sur le filtre des objectifs.
+watch(recipeId, (id) => {
+  if (id) return
+  parts.value = 1
+  baseMealGrams.value = String(DEFAULT_BASE_GRAMS)
+})
+/** Quantité de la fiche ouverte : les parts choisies, ou les grammes de la base choisie en fournées ; sinon celle de la recette. */
+const viewedParts = computed(() => {
+  const recipe = viewedRecipe.value
+  if (!isBaseRecipe(recipe)) return parts.value
+  const yieldGrams = baseYield(recipe)
+  return recipe?.id === recipeId.value && yieldGrams && baseMealGramsValue.value ? baseMealGramsValue.value / yieldGrams : null
+})
+
 // --- Bases du plat (pickles, sauce) mangées autrement que prévu, ou ajoutées au repas ---
 
 /** Quantité saisie d'une base, dans l'une de ses portions ou en grammes (GRAMS_UNIT). */
@@ -229,7 +256,7 @@ const baseUnitOptions = (id: string) => [
 /** Une ligne par base de la recette (quantité prévue pour les parts choisies), puis les bases ajoutées au repas. */
 const baseRows = computed(() => {
   const recipe = selectedRecipe.value
-  if (!recipe) return []
+  if (!recipe || isBaseRecipe(recipe)) return []
   const state = currentBaseEdits.value
   const planned = plannedBases(recipe, parts.value)
   const rows = planned.map(p => ({
@@ -440,7 +467,9 @@ watch(open, (isOpen) => {
   recipeSearch.value = ''
   seasonOnly.value = true
   filtersOpen.value = true
+  showBases.value = false
   parts.value = 1
+  baseMealGrams.value = String(DEFAULT_BASE_GRAMS)
   ingredientCategoryFilter.value = INGREDIENT_CATEGORY_FILTER_ALL
   ingredientSeasonOnly.value = true
   ingredientId.value = undefined
@@ -458,7 +487,12 @@ watch(open, (isOpen) => {
   baseToAdd.value = undefined
 
   const source = props.initialSource
-  if (source?.category === 'STOCK') {
+  const soloBaseId = source?.category === 'INGREDIENT' ? baseIdOfKey(source.ingredientId) : null
+  if (soloBaseId && source?.category === 'INGREDIENT') {
+    showBases.value = true
+    recipeId.value = soloBaseId
+    baseMealGrams.value = String(source.quantity)
+  } else if (source?.category === 'STOCK') {
     mode.value = 'stock'
     dishId.value = source.dishId
     stockParts.value = source.value
@@ -499,7 +533,7 @@ const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCo
 
 /** Ingrédients présents dans au moins une recette, pour ne proposer que des filtres utiles. */
 const recipeIngredientFilterOptions = computed(() => {
-  const usedIds = new Set(mealRecipes.value.flatMap(r => [...recipeIngredientIds(r, recipesById.value)]))
+  const usedIds = new Set(listedRecipes.value.flatMap(r => [...recipeIngredientIds(r, recipesById.value)]))
   return [...usedIds]
     .map(id => id ? props.ingredientsById.get(id) : undefined)
     .filter((i): i is Ingredient => !!i)
@@ -512,7 +546,7 @@ const recipeIngredientFilterOptions = computed(() => {
  * virtuel (`recipe:<id>`), cherchée parmi les contenus de chaque recette (voir `recipeContentIds`).
  */
 const recipeBaseFilterOptions = computed(() => {
-  const usedIds = new Set(mealRecipes.value.flatMap(r => [...recipeBaseIds(r, recipesById.value)]))
+  const usedIds = new Set(listedRecipes.value.flatMap(r => [...recipeBaseIds(r, recipesById.value)]))
   return [...usedIds]
     .map(id => recipesById.value.get(id))
     .filter((r): r is Recipe => !!r)
@@ -520,8 +554,9 @@ const recipeBaseFilterOptions = computed(() => {
     .sort(byLabel)
 })
 
-/** Ingrédients du catalogue et bases (clés `recipe:<id>`) d'une recette, ceux des bases compris. */
+/** Ingrédients du catalogue et bases (clés `recipe:<id>`) d'une recette, ceux des bases compris ; une base se contient elle-même. */
 const recipeContentIds = (recipe: Recipe) => new Set([
+  ...(isBaseRecipe(recipe) ? [baseKey(recipe.id)] : []),
   ...recipeIngredientIds(recipe, recipesById.value),
   ...[...recipeBaseIds(recipe, recipesById.value)].map(baseKey),
 ])
@@ -535,7 +570,7 @@ const TAG_VALUE_PREFIX = 'tag:'
 const INGREDIENT_VALUE_PREFIX = 'ingredient:'
 
 const recipeContentFilterItems = computed(() => {
-  const tags = recipeTagVocabulary(mealRecipes.value)
+  const tags = recipeTagVocabulary(listedRecipes.value)
     .map(t => ({ value: TAG_VALUE_PREFIX + t.key, label: t.label, icon: 'i-lucide-tag', count: t.count }))
   const ingredients = recipeIngredientFilterOptions.value
     .map(i => ({ value: INGREDIENT_VALUE_PREFIX + i.id, label: i.label, icon: 'i-lucide-carrot' }))
@@ -573,7 +608,7 @@ const remaining = computed(() => {
 })
 
 /**
- * Place d'une recette (au nombre de parts choisi) par rapport aux objectifs actifs :
+ * Place d'une recette (au nombre de parts choisi, ou aux grammes saisis pour une base) par rapport aux objectifs actifs :
  * - `fits` : elle tient dans ce qui reste de chaque objectif ;
  * - `slightlyOver` : elle en dépasse au moins un, mais de 5 % de l'objectif du jour au plus (DAILY_TARGET_TOLERANCE,
  *   la marge où la journée compte encore comme « atteinte ») : affichée, sur fond orange clair ;
@@ -584,7 +619,10 @@ const targetFit = (recipe: Recipe): TargetFit => {
   const left = remaining.value
   const budget = props.dayBudget
   if (!left || !budget || !activeTargets.value.length) return 'fits'
-  const draft = buildRecipeDraft(recipe, parts.value, props.ingredientsById)
+  const draft = isBaseRecipe(recipe)
+    ? buildBaseDraft(recipe, baseMealGramsValue.value ?? DEFAULT_BASE_GRAMS)
+    : buildRecipeDraft(recipe, parts.value, props.ingredientsById)
+  if (!draft) return 'fits'
   const added: Record<TargetKey, number> = { calories: draft.kcal, carbohydrates: draft.carbohydrates, protein: draft.protein, fat: draft.fat }
   let fit: TargetFit = 'fits'
   for (const key of activeTargets.value) {
@@ -600,7 +638,10 @@ const fitsRemaining = (recipe: Recipe) => targetFit(recipe) !== 'over'
 const isRecipeInSeason = (recipe: Recipe) => isRecipeInSeasonFor(recipe, recipesById.value, props.ingredientsById)
 
 const matchesRecipeFilters = (recipe: Recipe) => {
-  if (recipeTypeFilter.value.length && !(recipe.type && recipeTypeFilter.value.includes(recipe.type))) return false
+  // Les bases s'ajoutent à la liste, quels que soient les types de plat choisis.
+  if (isBaseRecipe(recipe)) {
+    if (!showBases.value) return false
+  } else if (recipeTypeFilter.value.length && !(recipe.type && recipeTypeFilter.value.includes(recipe.type))) return false
   if (seasonOnly.value && !isRecipeInSeason(recipe)) return false
   if (!fitsRemaining(recipe)) return false
   if (recipeTagFilter.value.length) {
@@ -618,6 +659,7 @@ const hasRecipeFilters = computed(() =>
   || recipeIngredientFilter.value.length > 0
   || recipeTagFilter.value.length > 0
   || !seasonOnly.value
+  || showBases.value
   || (!!props.dayBudget && activeTargets.value.length !== ALL_TARGET_KEYS.length)
 )
 
@@ -632,14 +674,15 @@ const toggleTarget = (key: TargetKey) => {
 const remainingOf = (key: TargetKey) => Math.max(0, Math.round(remaining.value?.[key] ?? 0))
 const isExceeded = (key: TargetKey) => (remaining.value?.[key] ?? 0) < 0
 
-/** Chaque recette avec ses kcal et sa répartition des macros pour une part, affichées en fin de ligne. */
+/** Chaque recette avec ses kcal et sa répartition des macros pour une part (100 g d'une base), affichées en fin de ligne. */
 const recipeOptions = computed(() =>
-  mealRecipes.value
+  listedRecipes.value
     .filter(matchesRecipeFilters)
     // Comme sur la page Recettes, la recherche porte aussi sur les tags.
     .filter(r => matchesSearch(r.title, recipeSearch.value) || (r.tags ?? []).some(t => matchesSearch(t, recipeSearch.value)))
     .map((r) => {
-      const { kcal, carbohydrates, protein, fat } = buildRecipeDraft(r, 1, props.ingredientsById)
+      const isBase = isBaseRecipe(r)
+      const { kcal, carbohydrates, protein, fat } = (isBase ? buildBaseDraft(r, 100) : null) ?? buildRecipeDraft(r, 1, props.ingredientsById)
       const hasMacros = kcal > 0 || carbohydrates > 0 || protein > 0 || fat > 0
       return {
         id: r.id,
@@ -648,6 +691,7 @@ const recipeOptions = computed(() =>
         prepTime: r.prepTime ?? null,
         cookTime: r.cookTime ?? null,
         kcal,
+        isBase,
         macros: hasMacros ? { carbohydrates, protein, fat } : null,
         slightlyOver: targetFit(r) === 'slightlyOver',
       }
@@ -699,6 +743,13 @@ const resetRecipeFilters = () => {
   recipeTagFilter.value = []
   activeTargets.value = [...ALL_TARGET_KEYS]
   seasonOnly.value = true
+  showBases.value = false
+  onRecipeFilterChange()
+}
+
+const toggleShowBases = () => {
+  showBases.value = !showBases.value
+  onRecipeFilterChange()
 }
 
 const toggleSeasonOnly = () => {
@@ -880,6 +931,10 @@ const manualMacros = computed(() => {
 const mealSource = computed<MealSource | null>(() => {
   if (mode.value === 'stock') return stockSource.value
   if (mode.value === 'recipe') {
+    if (recipeId.value && isBaseSelected.value) {
+      if (baseMealGramsValue.value === null) return null
+      return { category: 'INGREDIENT', ingredientId: baseKey(recipeId.value), unitId: null, quantity: baseMealGramsValue.value }
+    }
     if (!recipeId.value || !parts.value || baseAdjustments.value === null) return null
     const adjustments = baseAdjustments.value
     return { category: 'RECIPE', recipeId: recipeId.value, value: parts.value, ...(adjustments.length ? { baseAdjustments: adjustments } : {}) }
@@ -907,6 +962,9 @@ const mealSource = computed<MealSource | null>(() => {
 const draft = computed<MenuEntryDraft | null>(() => {
   if (mode.value === 'stock') return stockSource.value ? buildStockDraft(stockSource.value, stockSource.value.value) : null
   if (mode.value === 'recipe') {
+    if (selectedRecipe.value && isBaseSelected.value) {
+      return baseMealGramsValue.value === null ? null : buildBaseDraft(selectedRecipe.value, baseMealGramsValue.value)
+    }
     if (!selectedRecipe.value || !parts.value) return null
     return buildRecipeDraft(selectedRecipe.value, parts.value, props.ingredientsById, baseAdjustments.value ?? undefined)
   }
@@ -928,7 +986,11 @@ const numberError = (raw: string, parse: (v: string) => number | null, required:
   return parse(raw) === null ? 'Nombre invalide' : undefined
 }
 
-const recipeError = computed(() => submitted.value && !recipeId.value ? 'Requis' : undefined)
+const isBaseGramsInvalid = computed(() => submitted.value && isBaseSelected.value && baseMealGramsValue.value === null)
+const recipeError = computed(() => {
+  if (submitted.value && !recipeId.value) return 'Requis'
+  return isBaseGramsInvalid.value ? 'Indiquez la quantité de la base, en grammes' : undefined
+})
 const dishError = computed(() => submitted.value && !dishId.value ? 'Choisissez un plat' : undefined)
 const ingredientError = computed(() => submitted.value && !ingredientId.value ? 'Requis' : undefined)
 const quantityError = computed(() => numberError(quantity.value, parsePositiveNumber, true))
@@ -1177,6 +1239,17 @@ const onSubmit = () => {
                         @click="toggleSeasonOnly"
                       />
                     </UTooltip>
+                    <!-- Recettes de base, masquées par défaut. -->
+                    <UTooltip v-if="hasAnyBase" text="Afficher aussi les recettes de base">
+                      <UButton
+                        :color="showBases ? 'primary' : 'neutral'"
+                        :variant="showBases ? 'subtle' : 'outline'"
+                        icon="i-lucide-cooking-pot"
+                        aria-label="Afficher aussi les recettes de base"
+                        :aria-pressed="showBases"
+                        @click="toggleShowBases"
+                      />
+                    </UTooltip>
                   </div>
                 </div>
               </div>
@@ -1259,7 +1332,7 @@ const onSubmit = () => {
                     </span>
                     <span v-if="option.macros" class="ml-auto flex items-center gap-1.5 shrink-0">
                       <span class="text-sm font-semibold text-highlighted tabular-nums">{{ option.kcal }}</span>
-                      <span class="text-xs text-dimmed">kcal</span>
+                      <span class="text-xs text-dimmed">kcal<template v-if="option.isBase"> /100 g</template></span>
                       <MacroPie v-bind="option.macros" size-class="size-4" />
                     </span>
                   </span>
@@ -1326,7 +1399,7 @@ const onSubmit = () => {
             celle réellement mangée ; le « + » de la première ligne ajoute une base absente de la recette.
           -->
           <section
-            v-if="selectedRecipe && (baseRows.length || hasAnyBase)"
+            v-if="selectedRecipe && !isBaseSelected && (baseRows.length || hasAnyBase)"
             aria-label="Bases du repas"
             class="shrink-0 max-h-24 overflow-y-auto overscroll-contain rounded-md ring ring-inset ring-default divide-y divide-default"
           >
@@ -1659,13 +1732,38 @@ const onSubmit = () => {
           @click="stepStockParts(1)"
         />
       </div>
-      <!-- Nombre de parts (mode Recette), juste avant le bouton d'ajout ; sans champ de saisie, aucun clavier ne s'ouvre sur mobile. -->
+      <!-- Base mangée seule : des grammes à saisir, à la place du nombre de parts. -->
+      <UInput
+        v-else-if="mode === 'recipe' && isBaseSelected"
+        v-model="baseMealGrams"
+        type="search"
+        inputmode="decimal"
+        enterkeyhint="done"
+        autocomplete="off"
+        spellcheck="false"
+        data-form-type="other"
+        data-lpignore="true"
+        placeholder="100"
+        aria-label="Quantité en grammes"
+        :aria-invalid="isBaseGramsInvalid"
+        :color="isBaseGramsInvalid ? 'error' : 'primary'"
+        :highlight="isBaseGramsInvalid"
+        size="md"
+        variant="outline"
+        class="ml-auto w-24 shrink-0"
+        :ui="{ base: `${NAME_FIELD_BASE} tabular-nums`, trailing: 'pointer-events-none' }"
+      >
+        <template #trailing>
+          <span class="text-sm text-dimmed">g</span>
+        </template>
+      </UInput>
+      <!-- Nombre de parts (mode Recette, une fois la recette choisie), juste avant le bouton d'ajout ; sans champ de saisie, aucun clavier ne s'ouvre sur mobile. -->
       <div
-        v-else-if="mode === 'recipe'"
+        v-else-if="mode === 'recipe' && selectedRecipe"
         role="group"
         aria-label="Nombre de parts"
         class="ml-auto shrink-0 flex items-center gap-1 rounded-md ring ring-inset ring-accented"
-        :title="selectedRecipe ? `La recette fait ${selectedRecipe.persons ?? 1} part(s)` : undefined"
+        :title="`La recette fait ${selectedRecipe.persons ?? 1} part(s)`"
       >
         <UButton
           icon="i-lucide-minus"
@@ -1693,18 +1791,18 @@ const onSubmit = () => {
         color="primary"
         :icon="isEditMode ? 'i-lucide-check' : 'i-lucide-plus'"
         class="shrink-0"
-        :class="!((mode === 'stock' && selectedStock) || mode === 'recipe') && 'ml-auto'"
+        :class="!((mode === 'stock' && selectedStock) || (mode === 'recipe' && selectedRecipe)) && 'ml-auto'"
         @click="onSubmit"
       />
     </template>
   </USlideover>
 
-  <!-- Fiche de la recette (appui prolongé), au-dessus de la modale ; ses quantités suivent le nombre de parts choisi. -->
+  <!-- Fiche de la recette (appui prolongé), au-dessus de la modale ; ses quantités suivent les parts (ou les grammes d'une base) choisies. -->
   <RecipeDetailSlideover
     v-model:open="recipeDetailOpen"
     :recipe="viewedRecipe"
     :ingredients-by-id="ingredientsById"
-    :parts="parts"
+    :parts="viewedParts"
     :base-adjustments="viewedRecipe?.id === recipeId ? baseAdjustments : null"
   />
 </template>

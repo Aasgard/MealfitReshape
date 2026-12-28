@@ -34,6 +34,7 @@ export type RecipeMealSource = {
 /** Un ingrédient de la base, en grammes ou en nombre de fois l'une de ses unités. */
 export type IngredientMealSource = {
   category: 'INGREDIENT'
+  /** Id de l'aliment, ou clé `recipe:<id>` d'une recette de base mangée seule, toujours en grammes (voir `mealBaseId`). */
   ingredientId: string
   /** Id d'une unité de l'ingrédient (clé de `ingredient.units`) ; `null` = quantité en grammes. */
   unitId: string | null

@@ -74,6 +74,8 @@ export interface MenuEntry {
   parts?: number
   /** Parts que fait la recette, donc cuisinées par défaut (affichées "1 part /4") ; absent pour un repas pris dans le stock, un aliment ou des macros. */
   recipeParts?: number
+  /** Recette de base mangée seule : comptée en grammes, elle ne se met pas au stock en parts. */
+  isBase?: boolean
   /** Repas pris dans le stock : où le plat était rangé (icône sur la carte). */
   storage?: DishStorage
   /** Commentaire du plat du stock. Ex : "Ajouter la crème au réchauffage". */

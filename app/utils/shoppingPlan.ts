@@ -6,6 +6,7 @@ import { expandRecipeLines } from './recipeBases'
 import type { DocumentReference } from 'firebase/firestore'
 import { GRAMS_EPSILON, type MealBaseCoverage } from './baseStock'
 import { baseGrams, plannedBases } from './mealBaseAdjustments'
+import { baseIdOfKey } from './recipeLineSource'
 
 /**
  * Liste de courses dynamique : les repas inclus (`shoppingMeals`) déterminent les apports des articles
@@ -119,6 +120,26 @@ export function keyTarget(key: string, inclusions: ShoppingMealInclusion[], cata
     result.dayOf.set(inclusion.id, inclusion.date)
     if (inclusion.state === 'bought') {
       result.frozenDays.add(inclusion.date)
+      continue
+    }
+    // Base mangée seule : ce que le stock de bases ne couvre pas se déplie en ses ingrédients.
+    const baseId = baseIdOfKey(inclusion.ingredientId)
+    if (baseId) {
+      const coverage = catalog.baseCoverage?.get(inclusion.mealId)?.get(baseId)
+      const grams = coverage ? coverage.need - coverage.covered : inclusion.quantity ?? 0
+      if (grams < GRAMS_EPSILON) continue
+      const baseLine = { recipeRef: { id: baseId } as DocumentReference, quantity: grams }
+      for (const line of expandRecipeLines([baseLine], catalog.recipesById, result.skipped)) {
+        const source = line.ingredientRef ? catalog.ingredientsById.get(line.ingredientRef.id) : undefined
+        if (!source || line.quantity <= 0) continue
+        const amount = ingredientAmount(source, line.unit ?? null, line.quantity)
+        if (!amount) {
+          result.skipped.push(`${source.label} (unité introuvable)`)
+          continue
+        }
+        const label = catalog.recipesById.get(baseId)?.title ?? OUTSIDE_RECIPE_SOURCE
+        pushContribution(result.byIngredient, source.id, { key, date: inclusion.date, ...amount, label })
+      }
       continue
     }
     const ingredient = inclusion.ingredientId ? catalog.ingredientsById.get(inclusion.ingredientId) : undefined

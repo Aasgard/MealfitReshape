@@ -7,7 +7,7 @@ import { isBaseRecipe, recipeTypeIcon, recipeTypeLabel } from '~/utils/recipeTyp
 import { baseIdOfKey, baseKey, lineBaseId, lineSourceKey } from '~/utils/recipeLineSource'
 import { baseAdjustmentDelta } from '~/utils/mealBaseAdjustments'
 import type { MealBaseAdjustment } from '~/types/meal'
-import { baseYield, linesGrams, recipesUsingBase } from '~/utils/recipeBases'
+import { baseYield, basesContaining, linesGrams, recipesUsingBase } from '~/utils/recipeBases'
 import { recipeDifficultyColor, recipeDifficultyLabel } from '~/utils/recipeDifficulty'
 import { describeRecipeLine, macrosForRecipe } from '~/utils/recipeNutrition'
 import { formatKitchenGrams, nearestUnitLabel, swapForLine } from '~/utils/ingredientSwap'
@@ -145,7 +145,7 @@ const formatParts = (parts: number) => {
 const factor = computed(() => displayedParts.value / persons.value)
 
 /**
- * Variantes de la fiche : index de ligne → ingrédient remplaçant, pesé pour apporter les mêmes kcal. Comme le
+ * Variantes de la fiche : index de ligne → ingrédient (ou base, clé `recipe:<id>`) remplaçant, pesé pour apporter les mêmes kcal. Comme le
  * variateur de parts, elles ne changent que l'affichage (et l'impression) et disparaissent à chaque ouverture.
  */
 const swaps = ref<Record<number, string>>({})
@@ -173,7 +173,10 @@ const effectiveLines = computed<RecipeIngredientLine[]>(() =>
   (shown.value?.ingredients ?? []).map((line, idx) => {
     const swap = swapOf(line, idx)
     if (!swap) return line
-    return { ingredientRef: { id: swap.replacement.id } as DocumentReference, quantity: swap.grams }
+    const baseId = baseIdOfKey(swap.replacement.id)
+    return baseId
+      ? { recipeRef: { id: baseId } as DocumentReference, quantity: swap.grams }
+      : { ingredientRef: { id: swap.replacement.id } as DocumentReference, quantity: swap.grams }
   })
 )
 
@@ -319,6 +322,10 @@ const unswap = (idx: number) => {
 const swapIdx = ref<number | null>(null)
 const swapOpen = ref(false)
 const swapLine = computed(() => (swapIdx.value == null ? null : shown.value?.ingredients?.[swapIdx.value] ?? null))
+/** Dans une base, celles qui la contiennent (et elle-même) ne peuvent pas remplacer un de ses ingrédients. */
+const excludedBaseKeys = computed(() => (isBase.value && shown.value
+  ? new Set([...basesContaining(allRecipes.value, shown.value.id)].map(baseKey))
+  : undefined))
 const openSwap = (idx: number) => {
   swapIdx.value = idx
   swapOpen.value = true
@@ -891,6 +898,7 @@ const editRecipe = async () => {
     :ingredients-by-id="ingredientsById"
     :factor="factor"
     :current-id="swapIdx == null ? undefined : swaps[swapIdx]"
+    :excluded-base-keys="excludedBaseKeys"
     @pick="pickSwap"
   />
 

@@ -14,6 +14,7 @@ import { compareGroceryLines, groceryLineFromItem, MISC_AISLE, type GroceryLine 
 import { groupPlannedMeals, isPlannedMeal, plannedMealKey, type PlannedMealRow } from '~/utils/plannedMealRows'
 import { surplusMeals } from '~/utils/preparedDishes'
 import { recipeIngredientIds } from '~/utils/recipeBases'
+import { baseIdOfKey } from '~/utils/recipeLineSource'
 import { baseStockLedger } from '~/utils/baseStock'
 import { mealDay } from '~/utils/shoppingList'
 import type { ShoppingCatalog } from '~/utils/shoppingPlan'
@@ -256,8 +257,9 @@ export function useGroceryList() {
   function draftIngredientIds(drafts: InclusionDraft[]) {
     const ids = new Set<string>()
     for (const draft of drafts) {
-      if (draft.ingredientId) ids.add(draft.ingredientId)
-      const recipe = draft.recipeId ? recipesById.value.get(draft.recipeId) : undefined
+      const recipeId = draft.recipeId ?? baseIdOfKey(draft.ingredientId)
+      if (draft.ingredientId && !recipeId) ids.add(draft.ingredientId)
+      const recipe = recipeId ? recipesById.value.get(recipeId) : undefined
       // Ingrédients des bases compris : ils s'achètent avec le plat.
       if (recipe) for (const id of recipeIngredientIds(recipe, recipesById.value)) ids.add(id)
     }

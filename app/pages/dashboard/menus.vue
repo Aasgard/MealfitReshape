@@ -652,7 +652,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           @click="runEntryAction(editEntry)"
         />
         <UButton
-          v-if="actionsEntry?.recipeId && !actionsEntry.storage && !actionsMemberName"
+          v-if="actionsEntry?.recipeId && !actionsEntry.storage && !actionsEntry.isBase && !actionsMemberName"
           label="Mettre au stock"
           icon="i-lucide-archive"
           color="neutral"

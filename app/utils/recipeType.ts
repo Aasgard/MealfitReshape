@@ -3,7 +3,7 @@ export type RecipeType = 'BREAKFAST' | 'STARTER' | 'MAIN DISH' | 'DESSERT' | 'BA
 
 export const RECIPE_TYPES: RecipeType[] = ['BREAKFAST', 'STARTER', 'MAIN DISH', 'DESSERT', 'BASE']
 
-/** Types qu'on sert en repas : une base (pickles, sauce) n'entre dans les menus qu'à travers les plats qui l'utilisent. */
+/** Types qu'on sert en repas, en parts ; une base (pickles, sauce) se mange avec un plat, ou seule en grammes. */
 export const MEAL_RECIPE_TYPES: RecipeType[] = RECIPE_TYPES.filter(t => t !== 'BASE')
 
 export const isBaseRecipe = (recipe: { type?: string } | null | undefined) => recipe?.type === 'BASE'

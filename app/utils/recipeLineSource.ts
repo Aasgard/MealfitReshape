@@ -1,3 +1,4 @@
+import type { MealSource } from '~/types/meal'
 import type { RecipeIngredientLine } from '~/types/recipe'
 
 type SourcedLine = Pick<RecipeIngredientLine, 'ingredientRef' | 'recipeRef'>
@@ -28,6 +29,10 @@ export const lineBaseId = (line: SourcedLine): string | undefined =>
 
 /** La ligne prend une partie d'une recette de base plutôt qu'un ingrédient du catalogue. */
 export const isBaseLine = (line: SourcedLine) => !!lineBaseId(line)
+
+/** Recette de base qu'un repas mange seule (en grammes, hors de tout plat), `null` pour tout autre repas. */
+export const mealBaseId = (meal: MealSource): string | null =>
+  meal.category === 'INGREDIENT' ? baseIdOfKey(meal.ingredientId) : null
 
 /** Id de la recette de base derrière une clé de `ingredientsById`, `null` pour un ingrédient du catalogue. */
 export const baseIdOfKey = (key: string | null | undefined): string | null =>

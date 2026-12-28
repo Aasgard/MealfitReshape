@@ -7,7 +7,7 @@ import { isBaseRecipe, recipeTypeIcon, recipeTypeLabel } from '~/utils/recipeTyp
 import { baseIdOfKey, baseKey, lineBaseId, lineSourceKey } from '~/utils/recipeLineSource'
 import { baseAdjustmentDelta } from '~/utils/mealBaseAdjustments'
 import type { MealBaseAdjustment } from '~/types/meal'
-import { baseYield, recipesUsingBase } from '~/utils/recipeBases'
+import { baseYield, linesGrams, recipesUsingBase } from '~/utils/recipeBases'
 import { recipeDifficultyColor, recipeDifficultyLabel } from '~/utils/recipeDifficulty'
 import { describeRecipeLine, macrosForRecipe } from '~/utils/recipeNutrition'
 import { formatKitchenGrams, nearestUnitLabel, swapForLine } from '~/utils/ingredientSwap'
@@ -38,19 +38,31 @@ const { recipes: allRecipes } = useFoodCatalog()
  * Bases ouvertes depuis la fiche (une ligne « pickles » ouvre leur recette) : la fiche affiche la dernière, avec un
  * retour vers la précédente. Le fil repart de la recette reçue à chaque ouverture.
  */
-const trail = ref<Recipe[]>([])
+interface TrailStep {
+  recipe: Recipe
+  /** Parts (fournées d'une base) à l'ouverture : ce que demande la recette d'où l'on vient. `null` = celles de la recette. */
+  parts: number | null
+  /** Parts affichées sur la recette d'où l'on vient, retrouvées au retour. */
+  returnParts: number
+}
+const trail = shallowRef<TrailStep[]>([])
 /** Recette affichée, relue dans le catalogue pour suivre une modification faite pendant que la fiche est ouverte. */
 const shown = computed(() => {
-  const last = trail.value.at(-1)
+  const last = trail.value.at(-1)?.recipe
   return last ? allRecipes.value.find(r => r.id === last.id) ?? last : props.recipe
 })
-const previous = computed(() => (trail.value.length ? trail.value.at(-2) ?? props.recipe : null))
+const previous = computed(() => (trail.value.length ? trail.value.at(-2)?.recipe ?? props.recipe : null))
 watch([open, () => props.recipe?.id], () => { trail.value = [] })
-const openRecipe = (recipe: Recipe) => {
+const openRecipe = (recipe: Recipe, parts: number | null = null) => {
   if (recipe.id === shown.value?.id) return
-  trail.value = [...trail.value, recipe]
+  trail.value = [...trail.value, { recipe, parts, returnParts: displayedParts.value }]
 }
-const goBack = () => { trail.value = trail.value.slice(0, -1) }
+/** Parts à retrouver au retour, prises par le variateur quand la recette affichée change. */
+let restoredParts: number | null = null
+const goBack = () => {
+  restoredParts = trail.value.at(-1)?.returnParts ?? null
+  trail.value = trail.value.slice(0, -1)
+}
 
 const isBase = computed(() => isBaseRecipe(shown.value))
 const usedIn = computed(() => (isBase.value && shown.value
@@ -91,8 +103,8 @@ const sourceLabel = computed(() => (book.value ? bookSourceLabel(book.value, sho
 
 /** Une base se compte en fournées (son rendement) : une seule « part ». */
 const persons = computed(() => (isBase.value ? 1 : shown.value?.persons ?? 1))
-/** Parts à l'ouverture : celles du repas (ou de la fournée), sinon celles de la recette ; une base ouverte depuis la fiche repart des siennes. */
-const initialParts = computed(() => (trail.value.length ? persons.value : props.parts || persons.value))
+/** Parts à l'ouverture : celles du repas (ou de la fournée), sinon celles de la recette ; une base ouverte depuis une ligne, la quantité demandée. */
+const initialParts = computed(() => (trail.value.length ? trail.value.at(-1)!.parts : props.parts) || persons.value)
 
 /**
  * Variateur de parts de la fiche : ne fait que recalculer les quantités affichées (et imprimées). Il ne change ni le
@@ -101,9 +113,17 @@ const initialParts = computed(() => (trail.value.length ? persons.value : props.
 const PARTS_STEP = 0.5
 const displayedParts = ref(initialParts.value)
 watch([open, initialParts, () => shown.value?.id], ([isOpen]) => {
-  if (isOpen) displayedParts.value = initialParts.value
+  if (isOpen) displayedParts.value = restoredParts ?? initialParts.value
+  restoredParts = null
 })
 const stepParts = (direction: 1 | -1) => {
+  // Base ouverte sur la quantité d'un plat (60 g sur 450 g) : on rejoint la demi-fournée voisine plutôt que de garder l'écart.
+  if (isBase.value) {
+    const steps = displayedParts.value / PARTS_STEP
+    const next = direction > 0 ? Math.floor(steps + 1e-6) + 1 : Math.ceil(steps - 1e-6) - 1
+    displayedParts.value = Math.max(1, next) * PARTS_STEP
+    return
+  }
   displayedParts.value = Math.max(PARTS_STEP, displayedParts.value + direction * PARTS_STEP)
 }
 const resetParts = () => {
@@ -268,6 +288,21 @@ const lines = computed<SheetLine[]>(() => {
   }
   return result
 })
+
+/**
+ * Ouvre une base sur la quantité que demande la recette affichée, aux parts affichées : toutes ses lignes réunies, ou
+ * la quantité ajustée sur le repas. Sans rendement ou sans poids connu, la base s'ouvre sur sa propre quantité.
+ */
+const openBase = (base: Recipe) => {
+  const adjusted = adjustments.value.find(a => a.recipeId === base.id)
+  const baseLines = adjusted
+    ? [{ recipeRef: { id: base.id } as DocumentReference, quantity: adjusted.quantity, unit: adjusted.unit }]
+    : (shown.value?.ingredients ?? []).filter(line => lineBaseId(line) === base.id)
+  const { grams, complete } = linesGrams(baseLines, props.ingredientsById)
+  const batchGrams = baseYield(base)
+  const scale = adjusted ? adjustmentScale.value : factor.value
+  openRecipe(base, batchGrams && complete && grams > 0 ? (grams * scale) / batchGrams : null)
+}
 
 const variantNote = computed(() => {
   const replaced = lines.value.filter(line => line.original)
@@ -556,7 +591,7 @@ const editRecipe = async () => {
           <UBadge
             :icon="isBase ? 'i-lucide-weight' : 'i-lucide-users'"
             :label="formatParts(displayedParts)"
-            :title="isBase ? 'Rendement' : undefined"
+            :title="isBase ? (isScaled ? 'Quantité à préparer' : 'Rendement') : undefined"
             :color="isScaled ? 'primary' : 'neutral'"
             variant="subtle"
             size="sm"
@@ -658,7 +693,7 @@ const editRecipe = async () => {
                 class="group flex min-w-0 flex-1 flex-col gap-0.5 px-3 py-2.5 text-start transition-colors hover:bg-accented/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
                 :aria-label="`Ouvrir la base ${line.label}, ${line.quantityLabel}${line.planned ? `, prévu ${line.planned}` : line.planned === null ? ', ajoutée au repas' : ''}`"
                 :disabled="!line.base"
-                @click="line.base && openRecipe(line.base)"
+                @click="line.base && openBase(line.base)"
               >
                 <span class="flex items-center justify-between gap-3">
                   <span class="flex min-w-0 items-center gap-1.5">

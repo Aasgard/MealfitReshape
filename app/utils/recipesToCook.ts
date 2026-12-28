@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, subDays } from 'date-fns'
+import { differenceInCalendarDays, parseISO, subDays } from 'date-fns'
 import type { Meal, MealType, RecipeMealSource } from '~/types/meal'
 import { MENU_MEAL_TYPES } from './menuEntries'
 
@@ -62,6 +62,13 @@ export function preparationDay(day: Date, dayBefore: boolean, meals: Meal[]): Da
     && meals.every(meal => meal.createdAt && differenceInCalendarDays(meal.createdAt.toDate(), eve) > 0)
   return addedTooLate ? day : eve
 }
+
+/**
+ * Jour où une fournée prévue le `cookDay` a été cochée « Cuisinée », d'après la date notée ; `undefined` si elle ne l'est
+ * pas. Une date trop ancienne vient d'une fournée passée (repas déplacé depuis à plus d'une semaine) : elle ne compte pas.
+ */
+export const validCookedOn = (cookedOn: string | undefined, cookDay: string): string | undefined =>
+  cookedOn && differenceInCalendarDays(parseISO(cookDay), parseISO(cookedOn)) < COOKING_DAYS ? cookedOn : undefined
 
 /**
  * Fournées des recettes de `meals`, dans l'ordre de leur jour de cuisine. Une recette est cuisinée le jour de son

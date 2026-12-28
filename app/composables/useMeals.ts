@@ -146,6 +146,7 @@ export const useMeals = (weekStart: Ref<Date>, { weeksAhead = 0, withHousehold =
       user: meal.user,
       date: meal.date,
       mealType: meal.mealType,
+      ...(meal.cooked ? { cooked: meal.cooked } : {}),
       ...(meal.createdAt ? { createdAt: meal.createdAt } : {}),
     })
     await batch.commit()

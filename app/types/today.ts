@@ -66,6 +66,12 @@ export type TodayCookingRecipe = {
    * préparer et plats qui l'attendent. `parts` vaut alors ces grammes rapportés au rendement (pour la fiche).
    */
   base?: { grams: number, for: string[] }
+  /** Cochée « Cuisinée » pour tous ses repas (et son surplus) ; un repas ajouté depuis la décoche. */
+  isCooked: boolean
+  /** Prévue la veille du jour affiché et pas cochée, alors que des repas l'attendent encore. */
+  isLate?: boolean
+  /** Ce que cocher la ligne marque : ses repas, tout le foyer compris, et le plat du stock de son surplus. */
+  cookedTargets: { mealIds: string[], dishId?: string }
 }
 
 /** Un repas d'un plat à sortir du congélateur, tel que listé dans la confirmation. */

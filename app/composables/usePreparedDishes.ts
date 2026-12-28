@@ -243,6 +243,7 @@ export const usePreparedDishes = () => {
       storage: input.storage,
       preparedOn: input.cookDay,
       batch: { cookDay: input.cookDay, surplusParts: meal.value },
+      ...(meal.cooked?.[meal.recipeId] ? { cookedOn: meal.cooked[meal.recipeId] } : {}),
       createdAt: now,
       updatedAt: now,
     })
@@ -291,5 +292,16 @@ export const usePreparedDishes = () => {
     await batch.commit()
   }
 
-  return { dishes, dishesById, sendMealToStock, thawMeals, stageStockChanges, stageStockMove, saveDish, setDishParts, setDishStorage, deleteDish, saveBatchSurplus }
+  /**
+   * Coche (`cookedOn`, `yyyy-MM-dd`) ou décoche (`null`) « Cuisinée » une recette ou une base de l'accueil : pour ses
+   * repas, de n'importe quel membre du foyer, et le plat de son surplus. Une seule écriture.
+   */
+  const setCooked = (recipeId: string, { mealIds, dishId }: { mealIds: string[], dishId?: string }, cookedOn: string | null) => {
+    const batch = writeBatch(db)
+    for (const id of mealIds) batch.update(doc(db, 'meals', id), { [`cooked.${recipeId}`]: cookedOn ?? deleteField() })
+    if (dishId) batch.update(doc(db, 'preparedDishes', dishId), { cookedOn: cookedOn ?? deleteField(), updatedAt: Timestamp.now() })
+    return batch.commit()
+  }
+
+  return { dishes, dishesById, sendMealToStock, setCooked, thawMeals, stageStockChanges, stageStockMove, saveDish, setDishParts, setDishStorage, deleteDish, saveBatchSurplus }
 }

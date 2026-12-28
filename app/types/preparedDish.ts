@@ -41,6 +41,8 @@ export interface PreparedDish {
   comment?: string
   /** Présent quand le plat vient du surplus prévu d'une fournée. */
   batch?: DishBatchSurplus
+  /** Jour où la fournée de ce surplus a été cochée « Cuisinée », `yyyy-MM-dd`. */
+  cookedOn?: string
   /** Jour du repas le plus tardif qui y a pioché, `yyyy-MM-dd` : un plat épuisé reste affiché jusqu'à ce jour inclus. */
   lastMealOn?: string
   createdAt?: Timestamp

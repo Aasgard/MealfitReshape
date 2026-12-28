@@ -102,5 +102,10 @@ export type Meal = MealSource & {
   /** Jour du repas (minuit, heure locale). */
   date: Timestamp
   mealType: MealType
+  /**
+   * Recettes cochées « Cuisinée » pour ce repas : id de la recette ou d'une de ses bases → jour où elle l'a été
+   * (`yyyy-MM-dd`). Par recette : changer celle du repas ne laisse pas la nouvelle cochée. Pas recopié avec le repas.
+   */
+  cooked?: Record<string, string>
   createdAt?: Timestamp
 }

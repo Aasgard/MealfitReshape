@@ -13,11 +13,11 @@ import { OUT_OF_PLAN_MEALS, plannedMeals } from '~/utils/dailyTargets'
 import { compareGroceryLines, groceryLineFromItem, MISC_AISLE, type GroceryLine } from '~/utils/groceryList'
 import { buildDayEntries, consumedOfDay, mealSourceOf, MENU_MEAL_TYPES, summarizeDay, UNCOUNTED_MEAL_KEY } from '~/utils/menuEntries'
 import { cookingVersions, withPlannedBases } from '~/utils/cookingVersions'
-import { COOKING_DAYS, portionsOf, preparationDay, recipesToCook, type RecipeToCookPortion } from '~/utils/recipesToCook'
+import { COOKING_DAYS, portionsOf, preparationDay, recipesToCook, validCookedOn, type RecipeToCookPortion } from '~/utils/recipesToCook'
 import { baseStockLedger, GRAMS_EPSILON, mealBaseNeeds } from '~/utils/baseStock'
 import { baseYield } from '~/utils/recipeBases'
 import { mealBaseId } from '~/utils/recipeLineSource'
-import type { DishStorage } from '~/types/preparedDish'
+import type { DishStorage, PreparedDish } from '~/types/preparedDish'
 import { findBatchSurplus, formatParts, isDishPlanned, PARTS_EPSILON, SURPLUS_MEAL_PREFIX } from '~/utils/preparedDishes'
 import { macrosForRecipe } from '~/utils/recipeNutrition'
 import { dayKeyOf, shortDayLabel, WEEK_STARTS_ON } from '~/utils/menuWeek'
@@ -181,7 +181,7 @@ watch(workoutsError, (error) => {
 })
 
 const shoppingList = useShoppingList()
-const { dishes, dishesById, saveBatchSurplus, thawMeals } = usePreparedDishes()
+const { dishes, dishesById, saveBatchSurplus, setCooked, thawMeals } = usePreparedDishes()
 watch(shoppingList.items.error, (error) => {
   if (!error) return
   toast.add({ title: 'Erreur', description: `Impossible de charger la liste de courses : ${error.message}`, color: 'error' })
@@ -341,30 +341,58 @@ const isCookedDayBefore = (recipeId: string) => !!recipesById.value.get(recipeId
  * Une fournée dont des repas prennent d'autres bases que la recette a une ligne par version (voir `cookingVersions`).
  */
 const cookingRecipes = computed<TodayCookingRecipe[]>(() => {
-  const cookDay = selectedDayKey.value
+  const planned = cookingOn(selectedDay.value)
+  if (!isTodaySelected.value) return planned
+  // Oubliées hier : en tête, tant que des repas les attendent. Cochées aujourd'hui, elles restent visibles jusqu'à ce soir.
+  const todayKey = dayKeyOf(today)
+  const late = cookingOn(addDays(today, -1), today)
+    .filter(recipe => recipe.cookedTargets.mealIds.length > 0 && (!recipe.isCooked || recipe.lastCookedOn === todayKey))
+    .map(recipe => ({ ...recipe, isLate: true }))
+  return [...late, ...planned]
+})
+
+/** Jour où tous ces repas (et ce plat du stock) ont été cochés pour la recette, le plus récent ; `undefined` s'il en manque. */
+const cookedOnAll = (recipeId: string, cookDay: string, targetMeals: Meal[], dish?: PreparedDish) => {
+  const marks = [
+    ...targetMeals.map(meal => validCookedOn(meal.cooked?.[recipeId], cookDay)),
+    ...(dish ? [validCookedOn(dish.cookedOn, cookDay)] : []),
+  ]
+  return marks.length && marks.every(Boolean) ? (marks as string[]).sort().at(-1) : undefined
+}
+
+/**
+ * Ce qui se cuisine le jour `day` : bases, puis fournées, puis surplus sans repas. Avec `from`, seuls les repas à partir
+ * de ce jour comptent : ce qu'il reste à cuisiner d'un jour passé.
+ */
+function cookingOn(day: Date, from?: Date): (TodayCookingRecipe & { lastCookedOn?: string })[] {
+  const cookDay = dayKeyOf(day)
+  const isPending = (meal: Meal) => !from || differenceInCalendarDays(meal.date.toDate(), from) >= 0
   /** Parts prévues en plus pour le stock du foyer : cuisinées avec la fournée, comptées dans ses parts. */
   const withSurplus = (recipeId: string) => {
     const dish = findBatchSurplus(dishes.value, recipeId, cookDay)
     const parts = dish?.batch?.surplusParts ?? 0
-    return parts > PARTS_EPSILON && dish ? { parts, storage: dish.storage } : undefined
+    return parts > PARTS_EPSILON && dish ? { dish, value: { parts, storage: dish.storage } } : undefined
   }
 
   const batches = recipesToCook(upcomingMeals.value.filter(isNotPendingDelete), COOKING_DAYS, isCookedDayBefore).flatMap((item) => {
     const recipe = recipesById.value.get(item.recipeId)
-    if (!recipe || differenceInCalendarDays(item.cookDay, selectedDay.value) !== 0) return []
+    if (!recipe || differenceInCalendarDays(item.cookDay, day) !== 0) return []
+    const itemMeals = item.meals.filter(isPending)
+    const itemParts = itemMeals.reduce((total, meal) => total + meal.value, 0)
     const surplus = withSurplus(recipe.id)
-    const versions = cookingVersions(recipe, item.meals, ingredientsById.value)
+    const versions = cookingVersions(recipe, itemMeals, ingredientsById.value)
     // Les parts pour le stock suivent la recette : elles ont leur ligne si aucun repas ne la prend telle quelle.
     if (surplus && !versions.some(version => version.isOriginal)) {
       versions.unshift({ key: 'surplus', isOriginal: true, meals: [], parts: 0, baseAdjustments: [] })
     }
-    return versions.map((version, index): TodayCookingRecipe => {
+    return versions.map((version, index) => {
       const versionSurplus = version.isOriginal ? surplus : undefined
       const label = version.label ?? (versions.length > 1 ? 'Comme dans la recette' : undefined)
       // Surplus compris, les bases ajustées des repas s'ajoutent à celles prévues pour ses parts.
       const baseAdjustments = versionSurplus
-        ? withPlannedBases(recipe, versionSurplus.parts, version.baseAdjustments, ingredientsById.value)
+        ? withPlannedBases(recipe, versionSurplus.value.parts, version.baseAdjustments, ingredientsById.value)
         : version.baseAdjustments
+      const lastCookedOn = cookedOnAll(recipe.id, cookDay, version.meals, versionSurplus?.dish)
       return {
         recipeId: recipe.id,
         cookDay,
@@ -372,10 +400,13 @@ const cookingRecipes = computed<TodayCookingRecipe[]>(() => {
         persons: recipe.persons,
         imageUrl: recipe.imageUrl,
         days: cookingDays(portionsOf(version.meals)),
-        parts: version.parts + (versionSurplus?.parts ?? 0),
-        batchParts: item.parts + (surplus?.parts ?? 0),
-        surplus: versionSurplus,
+        parts: version.parts + (versionSurplus?.value.parts ?? 0),
+        batchParts: itemParts + (surplus?.value.parts ?? 0),
+        surplus: versionSurplus?.value,
         isExtraVersion: index > 0,
+        isCooked: !!lastCookedOn,
+        lastCookedOn,
+        cookedTargets: { mealIds: version.meals.map(meal => meal.id), dishId: versionSurplus?.dish.id },
         ...(label || baseAdjustments.length ? { version: { key: version.key, label, baseAdjustments } } : {}),
       }
     })
@@ -389,14 +420,39 @@ const cookingRecipes = computed<TodayCookingRecipe[]>(() => {
     listed.add(recipe.id)
     const surplus = withSurplus(recipe.id)
     if (!surplus) return []
-    return [{ recipeId: recipe.id, cookDay, title: recipe.title, persons: recipe.persons, imageUrl: recipe.imageUrl, days: [], parts: surplus.parts, surplus }]
+    const lastCookedOn = cookedOnAll(recipe.id, cookDay, [], surplus.dish)
+    return [{
+      recipeId: recipe.id,
+      cookDay,
+      title: recipe.title,
+      persons: recipe.persons,
+      imageUrl: recipe.imageUrl,
+      days: [],
+      parts: surplus.value.parts,
+      surplus: surplus.value,
+      isCooked: !!lastCookedOn,
+      lastCookedOn,
+      cookedTargets: { mealIds: [], dishId: surplus.dish.id },
+    }]
   })
 
-  return [...baseItems(), ...batches, ...surplusOnly]
-})
+  return [...baseItems(cookDay, isPending), ...batches, ...surplusOnly]
+}
+
+/** Coche ou décoche « Cuisinée » pour tout le foyer. Notée au jour affiché s'il est passé, sinon à aujourd'hui. */
+const toggleCooked = (recipe: TodayCookingRecipe) => {
+  const cookedOn = recipe.isCooked ? null : dayKeyOf(selectedDay.value < today ? selectedDay.value : today)
+  // Pas d'attente : l'écriture se voit aussitôt, et hors ligne la promesse n'aboutit qu'à la synchronisation.
+  setCooked(recipe.recipeId, recipe.cookedTargets, cookedOn).catch((error: any) => {
+    const reason = error?.code === 'permission-denied'
+      ? 'vos droits Firestore ne permettent pas de modifier les repas des autres membres du foyer'
+      : error.message || 'une erreur est survenue'
+    toast.add({ title: 'Erreur', description: `« ${recipe.title} » n'a pas pu être ${cookedOn ? 'cochée' : 'décochée'} : ${reason}.`, color: 'error' })
+  })
+}
 
 /**
- * Bases à préparer le jour affiché, avant les plats qui les utilisent : ce que le stock de bases ne couvre pas pour les
+ * Bases à préparer le `cookDay`, avant les plats qui les utilisent : ce que le stock de bases ne couvre pas pour les
  * repas des fournées de ce jour, cumulé par base. Une base imbriquée (mayonnaise d'une rémoulade) se prépare dans la
  * recette de sa base : seules celles des plats comptent, et celles mangées seules (une préparation pour 7 jours aussi).
  */
@@ -406,20 +462,21 @@ const baseCoverage = computed(() => {
   const byId = new Map([...baseStockMeals.value, ...upcomingMeals.value].map(meal => [meal.id, meal]))
   return baseStockLedger(baseStocks.value, [...byId.values()], recipesById.value, ingredientsById.value, baseTodayKey.value).coverage
 })
-function baseItems(): TodayCookingRecipe[] {
-  const cookDay = selectedDayKey.value
-  const byBase = new Map<string, { grams: number, for: Set<string> }>()
+function baseItems(cookDay: string, isPending: (meal: Meal) => boolean): (TodayCookingRecipe & { lastCookedOn?: string })[] {
+  const byBase = new Map<string, { grams: number, for: Set<string>, meals: Meal[] }>()
   const activeMeals = upcomingMeals.value.filter(isNotPendingDelete)
   /** Ajoute ce que le stock ne couvre pas des bases du repas ; `title` : ce qui les attend, `isDue` : à préparer ce jour. */
   const addMissing = (meal: Meal, title: string, isDue: (baseId: string) => boolean = () => true) => {
+    if (!isPending(meal)) return
     const coverage = baseCoverage.value.get(meal.id)
     for (const [baseId, need] of mealBaseNeeds(meal, recipesById.value, ingredientsById.value)) {
       if (!isDue(baseId)) continue
       const missing = need - (coverage?.get(baseId)?.covered ?? 0)
       if (missing < GRAMS_EPSILON) continue
-      const entry = byBase.get(baseId) ?? { grams: 0, for: new Set<string>() }
+      const entry = byBase.get(baseId) ?? { grams: 0, for: new Set<string>(), meals: [] }
       entry.grams += missing
       entry.for.add(title)
+      entry.meals.push(meal)
       byBase.set(baseId, entry)
     }
   }
@@ -429,6 +486,8 @@ function baseItems(): TodayCookingRecipe[] {
     if (!recipe) continue
     const firstMeals = batch.meals.filter(meal => differenceInCalendarDays(meal.date.toDate(), batch.days[0]!) === 0)
     for (const meal of batch.meals) {
+      // Plat déjà cuisiné : sa base l'était forcément, inutile de la rappeler le lendemain.
+      if (cookDay < dayKeyOf(selectedDay.value) && validCookedOn(meal.cooked?.[recipe.id], cookDay)) continue
       addMissing(meal, recipe.title, baseId => dayKeyOf(preparationDay(batch.cookDay, isCookedDayBefore(baseId), firstMeals)) === cookDay)
     }
   }
@@ -452,10 +511,11 @@ function baseItems(): TodayCookingRecipe[] {
       addMissing(meal, MENU_MEAL_TYPES.find(row => row.key === meal.mealType)?.label ?? 'un repas')
     }
   }
-  return [...byBase].flatMap(([baseId, { grams, for: forTitles }]) => {
+  return [...byBase].flatMap(([baseId, { grams, for: forTitles, meals: baseMeals }]) => {
     const base = recipesById.value.get(baseId)
     if (!base) return []
     const yieldGrams = baseYield(base)
+    const lastCookedOn = cookedOnAll(base.id, cookDay, baseMeals)
     return [{
       recipeId: base.id,
       cookDay,
@@ -464,6 +524,9 @@ function baseItems(): TodayCookingRecipe[] {
       days: [],
       parts: yieldGrams ? grams / yieldGrams : 1,
       base: { grams, for: [...forTitles] },
+      isCooked: !!lastCookedOn,
+      lastCookedOn,
+      cookedTargets: { mealIds: baseMeals.map(meal => meal.id) },
     }]
   })
 }
@@ -1020,7 +1083,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               </NuxtLink>
             </div>
 
-            <TodayCooking :recipes="cookingRecipes" :is-today="isTodaySelected" @open="openRecipeDetail" @surplus="openSurplus" />
+            <TodayCooking :recipes="cookingRecipes" :is-today="isTodaySelected" @open="openRecipeDetail" @surplus="openSurplus" @cooked="toggleCooked" />
 
             <div class="flex items-center justify-between gap-3">
               <h2 class="flex items-center gap-2 text-lg font-bold tracking-tight text-highlighted">

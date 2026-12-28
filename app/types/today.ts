@@ -44,6 +44,9 @@ export type TodayCookingRecipe = {
   title: string
   /** Photo de la recette, affichée à la place de l'icône. */
   imageUrl?: string
+  /** Durées de préparation et de cuisson de la recette, en minutes. */
+  prepTime?: number
+  cookTime?: number
   /** Répartition des parts par jour puis par repas, pour savoir comment la conditionner. */
   days: TodayCookingDay[]
   /** Somme des parts de ces repas, surplus pour le stock compris. */

@@ -34,8 +34,16 @@ const sections = computed(() => [
   ...(doneOpen.value ? [{ key: 'done', recipes: done.value }] : []),
 ])
 
-/** « Pas cuisinée hier ? » : seulement tant qu'elle n'est pas cochée. */
+/** Durées sous les jours, avec les icônes de la page Recettes ; une durée absente ou nulle ne s'affiche pas. */
+const timesOf = (recipe: TodayCookingRecipe) => [
+  { key: 'prep', icon: 'i-lucide-clock', label: 'Préparation', minutes: recipe.prepTime },
+  { key: 'cook', icon: 'i-lucide-cooking-pot', label: 'Cuisson', minutes: recipe.cookTime },
+].filter(time => time.minutes)
+
+/** « Cuisiné hier ? » : seulement tant qu'elle n'est pas cochée. */
 const isOverdue = (recipe: TodayCookingRecipe) => !!recipe.isLate && !recipe.isCooked
+/** Sans durées, « Cuisiné hier ? » n'a pas de ligne à partager : il lui faut une marge basse agrandie. */
+const needsOverdueRoom = (recipe: TodayCookingRecipe) => isOverdue(recipe) && !timesOf(recipe).length
 
 /**
  * Actions d'une ligne : la cocher, et en faire plus pour le stock. Pas de surplus pour une base (elle se range au stock
@@ -87,11 +95,11 @@ const gapLabel = (recipe: TodayCookingRecipe) => {
           :class="section.key === 'done' && 'border-t border-default'"
         >
           <!-- Le menu d'actions est à côté de la zone cliquable, pas dedans : un <button> ne peut pas en contenir un autre. -->
-          <li v-for="recipe in section.recipes" :key="`${recipe.cookDay}|${recipe.recipeId}|${recipe.base ? 'base' : recipe.version?.key ?? ''}`" class="flex items-center">
+          <li v-for="recipe in section.recipes" :key="`${recipe.cookDay}|${recipe.recipeId}|${recipe.base ? 'base' : recipe.version?.key ?? ''}`" class="relative flex items-center">
             <button
               type="button"
               class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 p-4 pe-1 text-start transition-colors hover:bg-elevated/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-              :class="recipe.isCooked && 'opacity-60'"
+              :class="[recipe.isCooked && 'opacity-60', needsOverdueRoom(recipe) && 'pb-6']"
               @click="emit('open', recipe.recipeId, recipe.parts, recipe.version?.baseAdjustments)"
             >
               <img
@@ -156,11 +164,15 @@ const gapLabel = (recipe: TodayCookingRecipe) => {
                       </span>
                     </span>
                   </span>
-                  <!-- Prévue hier et pas cochée, comme un plat oublié au congélateur dans « Décongeler ». -->
-                  <p v-if="isOverdue(recipe)" class="shrink-0 text-xs text-warning">
-                    Pas faite hier ?
-                  </p>
                 </div>
+                <!-- Cadres de même largeur, assez larges pour 3 chiffres : ils s'alignent d'une recette à l'autre. -->
+                <p v-if="timesOf(recipe).length" class="mt-1 flex items-center gap-1 text-xs text-dimmed">
+                  <span v-for="time in timesOf(recipe)" :key="time.key" class="flex h-5 min-w-19 items-center justify-center gap-1 whitespace-nowrap rounded-sm px-1 ring ring-inset ring-default" :title="time.label">
+                    <UIcon :name="time.icon" class="size-3.5 shrink-0" aria-hidden="true" />
+                    <span class="sr-only">{{ time.label }}</span>
+                    <span><span class="font-semibold tabular-nums text-muted">{{ time.minutes }}</span> min</span>
+                  </span>
+                </p>
               </div>
               <!--
                 À hauteur du menu : les grammes d'une base, ou le total des parts quand il ne fait pas un nombre entier de
@@ -178,12 +190,18 @@ const gapLabel = (recipe: TodayCookingRecipe) => {
             <UDropdownMenu :items="actionItems(recipe)" :content="{ align: 'end' }">
               <UButton
                 icon="i-lucide-ellipsis-vertical"
-                :color="isOverdue(recipe) ? 'warning' : 'neutral'"
+                color="neutral"
                 variant="ghost"
                 class="me-1.5 shrink-0"
+                :class="needsOverdueRoom(recipe) && 'mb-2'"
                 :aria-label="`Actions pour ${recipe.title}`"
               />
             </UDropdownMenu>
+            <!-- Prévue hier et pas cochée, comme un plat oublié au congélateur dans « Décongeler ». Sous le menu, sur la
+                 ligne des durées, sinon dans la marge basse : ni le nom ni les jours n'y perdent de place. -->
+            <p v-if="isOverdue(recipe)" class="pointer-events-none absolute end-4 text-xs text-warning" :class="needsOverdueRoom(recipe) ? 'bottom-1.5' : 'bottom-4.5'">
+              Cuisiné hier ?
+            </p>
           </li>
         </TransitionGroup>
         <button

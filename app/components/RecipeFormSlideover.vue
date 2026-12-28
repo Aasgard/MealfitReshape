@@ -148,6 +148,8 @@ const difficulty = ref<RecipeDifficulty | null>(null)
 const persons = ref('1')
 const prepTime = ref('')
 const cookTime = ref('')
+/** À cuisiner (ou à préparer, pour une base) la veille : décale son jour dans « Cuisiner » de l'accueil. */
+const cookDayBefore = ref(false)
 const imageUrl = ref('')
 const source = ref('')
 /** Source de la recette : un livre de la bibliothèque (avec sa page), ou un texte libre (lien, magazine…). */
@@ -278,6 +280,7 @@ function resetForm() {
     .map(([key, u]) => ({ key, label: u.label, value: String(u.value) }))
   prepTime.value = r?.prepTime != null ? String(r.prepTime) : ''
   cookTime.value = r?.cookTime != null ? String(r.cookTime) : ''
+  cookDayBefore.value = r?.cookDayBefore ?? false
   // Le champ lien n'affiche que les liens externes : une photo envoyée se voit dans l'aperçu.
   imageUrl.value = r?.imagePath ? '' : (r?.imageUrl ?? '')
   photo.reset()
@@ -655,6 +658,7 @@ async function handleSubmit() {
     setOrClear('difficulty', difficulty.value ?? undefined)
     setOrClear('prepTime', prepTime.value.trim() ? parseNonNegativeNumber(prepTime.value)! : undefined)
     setOrClear('cookTime', cookTime.value.trim() ? parseNonNegativeNumber(cookTime.value)! : undefined)
+    setOrClear('cookDayBefore', cookDayBefore.value || undefined)
     // On enregistre la source affichée : le livre choisi, ou le texte libre ; l'autre est retirée.
     const withBook = sourceMode.value === 'book' && !!bookId.value
     setOrClear('bookId', withBook ? bookId.value : undefined)
@@ -730,7 +734,7 @@ async function handleSubmit() {
         </UFormField>
 
         <div class="grid grid-cols-2 gap-4">
-          <UFormField label="Type" :help="typeLocked ? `Utilisée dans ${usedIn.length > 1 ? `${usedIn.length} recettes` : 'une recette'} : elle reste une base.` : undefined">
+          <UFormField label="Type">
             <USelectMenu
               v-model="type"
               :items="typeItems"
@@ -996,6 +1000,13 @@ async function handleSubmit() {
           </template>
           <UTextarea v-model="instructions" :rows="4" autoresize :ui="{ base: 'overflow-hidden' }" placeholder="Étapes de préparation..." variant="outline" class="w-full" />
         </UFormField>
+
+        <USwitch
+          v-model="cookDayBefore"
+          label="À cuisiner la veille"
+          :description="isBase ? 'Sur l\'accueil : un jour avant d\'en avoir besoin' : 'Sur l\'accueil : un jour avant le premier repas'"
+          :ui="{ root: 'flex-row-reverse justify-between gap-3', wrapper: 'ms-0', description: 'text-xs' }"
+        />
 
         <UFormField label="Tags (optionnel)" :ui="SECTION_FIELD_UI">
           <template #label="{ label }">

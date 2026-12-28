@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMediaQuery } from '@vueuse/core'
-import { deleteField, doc, Timestamp, updateDoc, type DocumentReference } from 'firebase/firestore'
+import { doc, type DocumentReference } from 'firebase/firestore'
 import type { Recipe, RecipeIngredientLine } from '~/types/recipe'
 import type { Ingredient } from '~/types/ingredient'
 import { isBaseRecipe, recipeTypeIcon, recipeTypeLabel } from '~/utils/recipeType'
@@ -526,17 +526,6 @@ const { canEdit } = useCatalogRights()
 /** Relu dans le catalogue : la recette reçue peut dater de l'ouverture de la fiche. */
 const cookDayBefore = computed(() => !!(allRecipes.value.find(r => r.id === shown.value?.id) ?? shown.value)?.cookDayBefore)
 
-/** Enregistré tout de suite, pour tous ceux qui ont la recette à leur menu. */
-const setCookDayBefore = (value: boolean) => {
-  const recipe = shown.value
-  if (!recipe) return
-  // Pas d'attente : l'écriture se voit aussitôt, et hors ligne la promesse n'aboutit qu'à la synchronisation.
-  updateDoc(doc(db, 'recipes', recipe.id), { cookDayBefore: value ? true : deleteField(), updatedAt: Timestamp.now() })
-    .catch((error: any) => {
-      toast.add({ title: 'Erreur', description: `« ${recipe.title} » n'a pas pu être modifiée : ${error.message || 'une erreur est survenue'}.`, color: 'error' })
-    })
-}
-
 const editRecipe = async () => {
   if (!shown.value) return
   editedRecipe.value = shown.value
@@ -743,16 +732,8 @@ const editRecipe = async () => {
           />
         </div>
 
-        <!-- Cuisiner la veille : réglage de la recette pour qui peut la modifier, simple mention pour les autres. -->
-        <USwitch
-          v-if="shown && canEdit(shown)"
-          :model-value="cookDayBefore"
-          label="À cuisiner la veille"
-          :description="isBase ? 'Sur l\'accueil, à préparer un jour avant d\'en avoir besoin.' : 'Sur l\'accueil, à cuisiner un jour avant son premier repas.'"
-          :ui="{ root: 'flex-row-reverse justify-between gap-3', wrapper: 'ms-0' }"
-          @update:model-value="setCookDayBefore"
-        />
-        <p v-else-if="cookDayBefore" class="flex items-center gap-1.5 text-sm text-muted">
+        <!-- Réglage du formulaire de la recette, rappelé ici quand il est actif. -->
+        <p v-if="cookDayBefore" class="flex items-center gap-1.5 text-sm text-muted">
           <UIcon name="i-lucide-calendar-arrow-down" class="size-4 shrink-0" aria-hidden="true" />
           À cuisiner la veille
         </p>

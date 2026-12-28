@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { addDays, addWeeks, differenceInCalendarWeeks, isSameWeek, parseISO, startOfWeek, subWeeks } from 'date-fns'
-import type { Meal, MealBaseAdjustment, MealSource, MealType } from '~/types/meal'
+import type { Meal, MealSource, MealType } from '~/types/meal'
 import type { MenuEntry, MenuMemberRow, MenuPerson } from '~/types/menu'
 import type { Recipe } from '~/types/recipe'
 import type { DailyTargets } from '~/utils/dailyTargets'
@@ -350,8 +350,11 @@ const slideoverOpen = ref(false)
 const selectedRecipe = ref<Recipe | null>(null)
 /** Parts du repas cliqué : la fiche recalcule les quantités d'ingrédients pour ce nombre de parts. */
 const selectedRecipeParts = ref<number | null>(null)
-/** Bases du repas cliqué mangées autrement que prévu : la fiche montre ces quantités. */
-const selectedBaseAdjustments = ref<MealBaseAdjustment[] | null>(null)
+/** Bases du repas cliqué mangées autrement que prévu : la fiche montre ces quantités, et peut les changer. */
+const { adjustments: selectedBaseAdjustments, show: showMealBases, save: saveMealBases } = useMealBases(
+  findMeal,
+  (meal, source) => runWrite(() => updateMealSource(meal, source), 'Le repas n\'a pas pu être modifié', memberOfMeal(meal))
+)
 
 const findEntry = (entryId: string) => [
   ...Object.values(entries.value).flatMap(meals => Object.values(meals).flat()),
@@ -365,7 +368,7 @@ const openEntryRecipe = (entry: MenuEntry | undefined) => {
 
   selectedRecipe.value = recipe
   selectedRecipeParts.value = entry?.parts ?? null
-  selectedBaseAdjustments.value = entry?.baseAdjustments ?? null
+  showMealBases(entry?.id ?? null, entry?.baseAdjustments ?? null)
   slideoverOpen.value = true
 }
 
@@ -705,5 +708,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     :ingredients-by-id="ingredientsById"
     :parts="selectedRecipeParts"
     :base-adjustments="selectedBaseAdjustments"
+    :save-bases="saveMealBases"
   />
 </template>

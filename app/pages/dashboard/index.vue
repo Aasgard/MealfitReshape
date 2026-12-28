@@ -12,7 +12,8 @@ import { useIngredientCategoriesStore } from '~/stores/ingredientCategories'
 import { OUT_OF_PLAN_MEALS, plannedMeals } from '~/utils/dailyTargets'
 import { compareGroceryLines, groceryLineFromItem, MISC_AISLE, type GroceryLine } from '~/utils/groceryList'
 import { buildDayEntries, consumedOfDay, mealSourceOf, MENU_MEAL_TYPES, summarizeDay, UNCOUNTED_MEAL_KEY } from '~/utils/menuEntries'
-import { COOKING_DAYS, recipesToCook, type RecipeToCookPortion } from '~/utils/recipesToCook'
+import { cookingVersions, withPlannedBases } from '~/utils/cookingVersions'
+import { COOKING_DAYS, portionsOf, recipesToCook, type RecipeToCookPortion } from '~/utils/recipesToCook'
 import { baseStockLedger, GRAMS_EPSILON, mealBaseNeeds } from '~/utils/baseStock'
 import { baseYield } from '~/utils/recipeBases'
 import { mealBaseId } from '~/utils/recipeLineSource'
@@ -334,6 +335,7 @@ const cookingDays = (portions: RecipeToCookPortion[], { alwaysShowMeal = false }
 /**
  * Recettes à cuisiner le jour affiché, en une fois pour leurs repas des 7 jours (parts cumulées). Une recette déjà cuisinée
  * dans les 6 jours précédents, même la semaine d'avant, est un reste ; les recettes supprimées depuis sont ignorées.
+ * Une fournée dont des repas prennent d'autres bases que la recette a une ligne par version (voir `cookingVersions`).
  */
 const cookingRecipes = computed<TodayCookingRecipe[]>(() => {
   const cookDay = selectedDayKey.value
@@ -348,16 +350,32 @@ const cookingRecipes = computed<TodayCookingRecipe[]>(() => {
     const recipe = recipesById.value.get(item.recipeId)
     if (!recipe || differenceInCalendarDays(item.days[0]!, selectedDay.value) !== 0) return []
     const surplus = withSurplus(recipe.id)
-    return [{
-      recipeId: recipe.id,
-      cookDay,
-      title: recipe.title,
-      persons: recipe.persons,
-      imageUrl: recipe.imageUrl,
-      days: cookingDays(item.portions),
-      parts: item.parts + (surplus?.parts ?? 0),
-      surplus,
-    }]
+    const versions = cookingVersions(recipe, item.meals, ingredientsById.value)
+    // Les parts pour le stock suivent la recette : elles ont leur ligne si aucun repas ne la prend telle quelle.
+    if (surplus && !versions.some(version => version.isOriginal)) {
+      versions.unshift({ key: 'surplus', isOriginal: true, meals: [], parts: 0, baseAdjustments: [] })
+    }
+    return versions.map((version, index): TodayCookingRecipe => {
+      const versionSurplus = version.isOriginal ? surplus : undefined
+      const label = version.label ?? (versions.length > 1 ? 'Comme dans la recette' : undefined)
+      // Surplus compris, les bases ajustées des repas s'ajoutent à celles prévues pour ses parts.
+      const baseAdjustments = versionSurplus
+        ? withPlannedBases(recipe, versionSurplus.parts, version.baseAdjustments, ingredientsById.value)
+        : version.baseAdjustments
+      return {
+        recipeId: recipe.id,
+        cookDay,
+        title: recipe.title,
+        persons: recipe.persons,
+        imageUrl: recipe.imageUrl,
+        days: cookingDays(portionsOf(version.meals)),
+        parts: version.parts + (versionSurplus?.parts ?? 0),
+        batchParts: item.parts + (surplus?.parts ?? 0),
+        surplus: versionSurplus,
+        isExtraVersion: index > 0,
+        ...(label || baseAdjustments.length ? { version: { key: version.key, label, baseAdjustments } } : {}),
+      }
+    })
   })
 
   // Surplus dont les repas des menus ont été retirés depuis : il reste à cuisiner pour le stock.
@@ -402,7 +420,8 @@ function baseItems(batches: TodayCookingRecipe[]): TodayCookingRecipe[] {
     }
   }
   const toCook = recipesToCook(activeMeals, COOKING_DAYS)
-  for (const batch of batches) {
+  // Une fournée en plusieurs versions a plusieurs lignes : ses repas ne comptent qu'une fois.
+  for (const batch of batches.filter(candidate => !candidate.isExtraVersion)) {
     const item = toCook
       .find(candidate => candidate.recipeId === batch.recipeId && dayKeyOf(candidate.days[0]!) === cookDay)
     const batchDays = new Set((item?.days ?? []).map(day => dayKeyOf(day)))
@@ -676,23 +695,35 @@ const recipeDetailOpen = ref(false)
 const selectedRecipe = ref<Recipe | null>(null)
 /** Parts du repas cliqué : la fiche recalcule les quantités d'ingrédients pour ce nombre de parts. */
 const selectedRecipeParts = ref<number | null>(null)
-/** Bases du repas cliqué mangées autrement que prévu : la fiche montre ces quantités. */
-const selectedBaseAdjustments = ref<MealBaseAdjustment[] | null>(null)
+/** Bases du repas cliqué mangées autrement que prévu : la fiche montre ces quantités, et peut les changer. */
+const { adjustments: selectedBaseAdjustments, show: showMealBases, save: saveMealBases } = useMealBases(
+  id => meals.value.find(m => m.id === id),
+  async (meal, source) => {
+    try {
+      await updateMealSource(meal, source)
+      return true
+    } catch (error: any) {
+      toast.add({ title: 'Erreur', description: `Le repas n'a pas pu être modifié : ${error.message || 'une erreur est survenue'}.`, color: 'error' })
+      return false
+    }
+  }
+)
 const ingredientDetailOpen = ref(false)
 const selectedIngredient = ref<Ingredient | null>(null)
 
-const openRecipeDetail = (recipeId: string, parts?: number, baseAdjustments?: MealBaseAdjustment[]) => {
+/** `mealId` : le repas cliqué, dont la fiche peut changer les bases ; absent depuis « Cuisiner » ou le stock. */
+const openRecipeDetail = (recipeId: string, parts?: number, baseAdjustments?: MealBaseAdjustment[], mealId?: string) => {
   const recipe = recipesById.value.get(recipeId)
   if (!recipe) return false
   selectedRecipe.value = recipe
   selectedRecipeParts.value = parts ?? null
-  selectedBaseAdjustments.value = baseAdjustments ?? null
+  showMealBases(mealId ?? null, baseAdjustments ?? null)
   recipeDetailOpen.value = true
   return true
 }
 
 const openEntryDetail = (entry: MenuEntry) => {
-  if (entry.recipeId && openRecipeDetail(entry.recipeId, entry.parts, entry.baseAdjustments)) return
+  if (entry.recipeId && openRecipeDetail(entry.recipeId, entry.parts, entry.baseAdjustments, entry.id)) return
   const ingredient = entry.ingredientId ? ingredientsById.value.get(entry.ingredientId) : undefined
   if (ingredient) {
     selectedIngredient.value = ingredient
@@ -1033,7 +1064,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     v-model:open="surplusOpen"
     :title="surplusTarget?.title ?? ''"
     :cook-day="surplusTarget?.cookDay ?? selectedDayKey"
-    :planned-parts="surplusTarget ? surplusTarget.parts - (surplusTarget.surplus?.parts ?? 0) : 0"
+    :planned-parts="surplusTarget ? (surplusTarget.batchParts ?? surplusTarget.parts) - (surplusTarget.surplus?.parts ?? 0) : 0"
     :recipe-persons="surplusTarget ? recipesById.get(surplusTarget.recipeId)?.persons : undefined"
     :dish="surplusDish"
     :saving="surplusSaving"
@@ -1065,6 +1096,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     :ingredients-by-id="ingredientsById"
     :parts="selectedRecipeParts"
     :base-adjustments="selectedBaseAdjustments"
+    :save-bases="saveMealBases"
   />
 
   <IngredientDetailSlideover v-model:open="ingredientDetailOpen" :ingredient="selectedIngredient" />

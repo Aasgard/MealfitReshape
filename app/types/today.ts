@@ -1,4 +1,4 @@
-import type { MealType } from './meal'
+import type { MealBaseAdjustment, MealType } from './meal'
 import type { MenuEntry } from './menu'
 import type { DishStorage } from './preparedDish'
 
@@ -52,6 +52,15 @@ export type TodayCookingRecipe = {
   persons?: number
   /** Parts cuisinées en plus pour le stock, et où elles seront rangées. */
   surplus?: { parts: number, storage: DishStorage }
+  /**
+   * Version de la fournée, quand des repas prennent d'autres bases que la recette : ce qui change, et les bases à montrer
+   * dans la fiche. Une fournée a une ligne par version.
+   */
+  version?: { key: string, label?: string, baseAdjustments: MealBaseAdjustment[] }
+  /** Parts de toute la fournée, toutes versions comprises ; absent = `parts`. */
+  batchParts?: number
+  /** Autre version d'une fournée déjà listée : le surplus et l'alerte de recette entière sont sur la première ligne. */
+  isExtraVersion?: boolean
   /**
    * Recette de base (pickles, sauce) à préparer avant les plats qui l'utilisent, faute d'assez en stock : grammes à
    * préparer et plats qui l'attendent. `parts` vaut alors ces grammes rapportés au rendement (pour la fiche).

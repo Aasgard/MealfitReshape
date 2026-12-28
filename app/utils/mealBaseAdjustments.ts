@@ -4,6 +4,7 @@ import type { MealBaseAdjustment } from '~/types/meal'
 import type { Recipe } from '~/types/recipe'
 import { gramsForUnit, type IngredientMacros } from './ingredientNutrition'
 import { macrosForRecipeLine } from './recipeNutrition'
+import { roundKitchenGrams } from './ingredientSwap'
 import { baseKey, lineBaseId } from './recipeLineSource'
 
 const ZERO: IngredientMacros = { calories: 0, protein: 0, carbohydrates: 0, fat: 0 }
@@ -72,9 +73,46 @@ export function baseAdjustmentDelta(
   return delta
 }
 
+/**
+ * Ajustements d'un repas une fois des bases remplacées par d'autres. `lines` : les bases du repas après remplacement,
+ * en grammes pour ses `parts` parts ; `touched` : celles que les remplacements concernent, des deux côtés. Une base de
+ * la recette qui n'est plus mangée s'enregistre à 0 g ; une base revenue à la quantité prévue n'est plus un ajustement.
+ * Les autres ajustements restent tels quels. `null` si le poids d'une base concernée est inconnu.
+ */
+export function adjustmentsAfterBaseSwaps(
+  recipe: Recipe,
+  parts: number,
+  current: MealBaseAdjustment[],
+  lines: { baseId: string, grams: number | null }[],
+  touched: Set<string>,
+  ingredientsById: Map<string, Ingredient>
+): MealBaseAdjustment[] | null {
+  const planned = new Map(plannedBases(recipe, parts).map(p => [p.recipeId, p]))
+  const result = current.filter(a => !touched.has(a.recipeId))
+  for (const baseId of touched) {
+    let grams = 0
+    for (const line of lines) {
+      if (line.baseId !== baseId) continue
+      if (line.grams == null) return null
+      grams += line.grams
+    }
+    const quantity = Math.round(grams)
+    const plannedLines = planned.get(baseId)?.lines
+    if (!plannedLines) {
+      if (quantity > 0) result.push({ recipeId: baseId, quantity })
+      continue
+    }
+    const plannedGrams = plannedLines.reduce((total, line) => total + (baseGrams(baseId, line.unit, line.quantity, ingredientsById) ?? NaN), 0)
+    // Un poids remplacé est arrondi comme en cuisine : la quantité prévue, arrondie de même, est la même quantité.
+    if (quantity > 0 && (Math.abs(grams - plannedGrams) < 0.5 || quantity === roundKitchenGrams(plannedGrams))) continue
+    result.push({ recipeId: baseId, quantity })
+  }
+  return result
+}
+
 const formatGrams = (grams: number) => `${Math.round(grams).toLocaleString('fr-FR')} g`
 
-/** Écart d'une base, lisible sur la carte du repas : « Mayonnaise +20 g », « Pickles −10 g », « Pesto 15 g » (ajoutée). */
+/** Écart d'une base, lisible sur la carte du repas : « Mayonnaise +20 g », « Pickles −10 g », « Pesto 15 g » (ajoutée, ou à la place d'une autre), « Sans Pickles ». */
 export function baseAdjustmentLabel(
   recipe: Recipe,
   parts: number,
@@ -84,6 +122,8 @@ export function baseAdjustmentLabel(
   if (!adjustments?.length) return undefined
   const planned = new Map(plannedBases(recipe, parts).map(p => [p.recipeId, p]))
   const labels: string[] = []
+  const added: string[] = []
+  const removed: string[] = []
   for (const adjustment of adjustments) {
     const title = ingredientsById.get(baseKey(adjustment.recipeId))?.label ?? 'Base introuvable'
     const eaten = baseGrams(adjustment.recipeId, adjustment.unit, adjustment.quantity, ingredientsById)
@@ -97,12 +137,19 @@ export function baseAdjustmentLabel(
       continue
     }
     if (!lines.length) {
-      labels.push(`${title} ${formatGrams(eaten)}`)
+      added.push(`${title} ${formatGrams(eaten)}`)
       continue
     }
     const diff = eaten - plannedGrams
     if (Math.abs(diff) < 0.5) continue
+    if (eaten < 0.5) {
+      removed.push(title)
+      continue
+    }
     labels.push(`${title} ${diff > 0 ? '+' : '−'}${formatGrams(Math.abs(diff))}`)
   }
+  // Une base remplacée par une autre : seule la nouvelle est nommée. « Sans … » reste pour une base retirée sans remplaçante.
+  if (removed.length > added.length) labels.push(...removed.map(title => `Sans ${title}`))
+  labels.push(...added)
   return labels.length ? labels.join(' · ') : undefined
 }

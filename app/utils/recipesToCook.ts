@@ -23,9 +23,11 @@ export type RecipeToCook = {
   parts: number
   /** Parts de chaque repas, dans l'ordre : un récipient chacun. */
   portions: RecipeToCookPortion[]
+  /** Ces repas, dans le même ordre. */
+  meals: RecipeMeal[]
 }
 
-type RecipeMeal = Meal & RecipeMealSource
+export type RecipeMeal = Meal & RecipeMealSource
 
 const mealTypeRank = (meal: Meal) => MENU_MEAL_TYPES.findIndex(row => row.key === meal.mealType)
 
@@ -34,6 +36,18 @@ const chronological = (a: RecipeMeal, b: RecipeMeal) =>
   a.date.toMillis() - b.date.toMillis()
   || mealTypeRank(a) - mealTypeRank(b)
   || (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0)
+
+/** Récipients de repas déjà triés : une même recette saisie deux fois au même repas n'en fait qu'un. */
+export function portionsOf(meals: RecipeMeal[]): RecipeToCookPortion[] {
+  const portions: RecipeToCookPortion[] = []
+  for (const meal of meals) {
+    const day = meal.date.toDate()
+    const last = portions.at(-1)
+    if (last?.mealType === meal.mealType && differenceInCalendarDays(day, last.day) === 0) last.parts += meal.value
+    else portions.push({ day, mealType: meal.mealType, parts: meal.value })
+  }
+  return portions
+}
 
 /**
  * Fournées des recettes de `meals`, dans l'ordre de leur jour de cuisine. Une recette est cuisinée à son premier repas,
@@ -49,7 +63,7 @@ export function recipesToCook(meals: Meal[], batchDays: number): RecipeToCook[] 
     const date = meal.date.toDate()
     let batch = currentBatch.get(meal.recipeId)
     if (!batch || differenceInCalendarDays(date, batch.days[0]!) >= batchDays) {
-      batch = { recipeId: meal.recipeId, days: [], parts: 0, portions: [] }
+      batch = { recipeId: meal.recipeId, days: [], parts: 0, portions: [], meals: [] }
       batches.push(batch)
       currentBatch.set(meal.recipeId, batch)
     }
@@ -57,15 +71,9 @@ export function recipesToCook(meals: Meal[], batchDays: number): RecipeToCook[] 
     batch.parts += meal.value
     const lastDay = batch.days.at(-1)
     if (!lastDay || differenceInCalendarDays(date, lastDay) !== 0) batch.days.push(date)
-
-    // Repas triés : une même recette saisie deux fois au même repas tombe juste après la précédente.
-    const lastPortion = batch.portions.at(-1)
-    if (lastPortion?.mealType === meal.mealType && differenceInCalendarDays(date, lastPortion.day) === 0) {
-      lastPortion.parts += meal.value
-    } else {
-      batch.portions.push({ day: date, mealType: meal.mealType, parts: meal.value })
-    }
+    batch.meals.push(meal)
   }
 
+  for (const batch of batches) batch.portions = portionsOf(batch.meals)
   return batches
 }

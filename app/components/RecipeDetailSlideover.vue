@@ -6,10 +6,11 @@ import type { Ingredient } from '~/types/ingredient'
 import { isBaseRecipe, recipeTypeIcon, recipeTypeLabel } from '~/utils/recipeType'
 import { baseIdOfKey, baseKey, lineBaseId, lineSourceKey } from '~/utils/recipeLineSource'
 import type { MealBaseAdjustment } from '~/types/meal'
+import { adjustmentsAfterBaseSwaps } from '~/utils/mealBaseAdjustments'
 import { baseYield, basesContaining, linesGrams, recipesUsingBase } from '~/utils/recipeBases'
 import { recipeDifficultyColor, recipeDifficultyLabel } from '~/utils/recipeDifficulty'
 import { describeRecipeLine, macrosForRecipe } from '~/utils/recipeNutrition'
-import { formatKitchenGrams, nearestUnitLabel, swapForLine } from '~/utils/ingredientSwap'
+import { formatKitchenGrams, nearestUnitLabel, roundKitchenGrams, swapForLine } from '~/utils/ingredientSwap'
 import { useDocument } from 'vuefire'
 import type { Book } from '~/types/book'
 import { bookAuthorsLabel, bookSourceLabel, formatBookPage } from '~/utils/books'
@@ -22,6 +23,8 @@ const props = defineProps<{
   parts?: number | null
   /** Bases du repas mangées autrement que prévu (quantités pour `parts` parts) : affichées à la place des quantités de la recette. */
   baseAdjustments?: MealBaseAdjustment[] | null
+  /** Enregistre sur le repas les bases remplacées par d'autres ; renvoie `true` si c'est fait. Absent = la fiche ne vient pas d'un repas. */
+  saveBases?: (adjustments: MealBaseAdjustment[]) => Promise<boolean>
   /** Clic sur un tag (page Recettes : la fiche se ferme et la liste se filtre sur ce tag). Absent = tags non cliquables. */
   onSelectTag?: (tag: string) => void
 }>()
@@ -97,6 +100,7 @@ onBeforeUnmount(() => {
 })
 
 const { formatDate } = useDateFormat()
+const toast = useToast()
 
 /** Livre d'où vient la recette : lu seul, la fiche s'ouvre partout (Accueil, Menus) sans charger la bibliothèque. */
 const db = useFirestore()
@@ -177,8 +181,11 @@ const swapOf = (line: RecipeIngredientLine, idx: number) => {
  * Ajustements du repas, valables pour la recette reçue seulement (pas pour une base ouverte depuis la fiche).
  */
 const adjustments = computed(() => (trail.value.length || !props.baseAdjustments?.length || !props.parts ? [] : props.baseAdjustments))
+/** Remplacements à garder quand ceux d'une base viennent d'être enregistrés sur le repas. */
+let keptSwaps: Record<number, string> | null = null
 watch([() => props.baseAdjustments, () => props.parts], () => {
-  swaps.value = {}
+  swaps.value = keptSwaps ?? {}
+  keptSwaps = null
 })
 
 /** Ligne à cuisiner, avant remplacement. */
@@ -257,11 +264,29 @@ interface SheetLine {
   original: null | { label: string, quantityLabel: string, equivalentLabel?: string, delta: { carbohydrates: number, protein: number, fat: number } }
   /** Base ajustée sur le repas : ce que prévoyait la recette, `null` pour une base ajoutée au repas. */
   planned?: string | null
-  /** Ligne de base remplaçable : il en faut une quantité (une base retirée du repas n'a rien à remplacer). */
+  /** Base ajoutée au repas à la place d'une base de la recette : celle-ci et la quantité prévue. */
+  insteadOf?: string
+  /** Ligne de base remplaçable : il en faut une quantité. */
   swappable?: boolean
 }
 
-const lines = computed<SheetLine[]>(() => sourceLines.value.map(({ line, idx, plannedLines }) => {
+const plannedLabel = (plannedLines: RecipeIngredientLine[]) =>
+  plannedLines.map(l => describeRecipeLine(l, props.ingredientsById, factor.value)?.quantityLabel ?? '').join(' + ')
+/**
+ * Base de la recette dont une base ajoutée a pris la place sur le repas, ex. « Mayonnaise 60 g ». Le repas ne note pas
+ * laquelle remplace laquelle : on ne le dit que s'il y a une seule base retirée et une seule ajoutée.
+ */
+const replacedBaseLabel = computed(() => {
+  const removed = sourceLines.value.filter(({ line, plannedLines }) => plannedLines?.length && line.quantity <= 0)
+  const added = sourceLines.value.filter(({ line, plannedLines }) => plannedLines?.length === 0 && line.quantity > 0)
+  const [only] = removed
+  if (!only || removed.length !== 1 || added.length !== 1) return undefined
+  const label = props.ingredientsById.get(lineSourceKey(only.line) ?? '')?.label
+  return label ? `${label} ${plannedLabel(only.plannedLines!)}` : undefined
+})
+
+/** Une base retirée du repas (0 g) n'est pas à préparer : elle ne s'affiche pas. */
+const lines = computed<SheetLine[]>(() => sourceLines.value.filter(({ line, plannedLines }) => !plannedLines || line.quantity > 0).map(({ line, idx, plannedLines }) => {
   const sourceKey = lineSourceKey(line)
   const isBaseSource = !!baseIdOfKey(sourceKey)
   const described = describeRecipeLine(line, props.ingredientsById, factor.value)
@@ -282,7 +307,7 @@ const lines = computed<SheetLine[]>(() => sourceLines.value.map(({ line, idx, pl
       original: null,
       swappable: line.quantity > 0,
       ...(plannedLines
-        ? { planned: plannedLines.map(l => describeRecipeLine(l, props.ingredientsById, factor.value)?.quantityLabel ?? '').join(' + ') || null }
+        ? { planned: plannedLabel(plannedLines) || null, ...(plannedLines.length ? {} : { insteadOf: replacedBaseLabel.value }) }
         : {}),
     }
   }
@@ -329,6 +354,55 @@ const unswap = (idx: number) => {
   swaps.value = rest
 }
 
+/**
+ * Bases remplacées par une autre base, enregistrables sur le repas dont vient la fiche. Un remplacement qui touche un
+ * ingrédient reste un simple affichage : le repas n'a rien pour le noter.
+ */
+const savableIdxs = computed(() => new Set(
+  !props.saveBases || !props.parts || trail.value.length || isBase.value
+    ? []
+    : sourceLines.value
+        .filter(({ line, idx }) => lineBaseId(line) && swapOf(line, idx)?.replacement.baseRecipe)
+        .map(({ idx }) => idx)
+))
+const hasUnsavableSwaps = computed(() => lines.value.some(line => line.original && !savableIdxs.value.has(line.idx)))
+const isSavingBases = ref(false)
+/** Quantités enregistrées pour les parts du repas, même si le variateur en affiche d'autres. */
+const saveBaseSwaps = async () => {
+  const recipe = shown.value
+  if (!recipe || !props.saveBases || !props.parts || isSavingBases.value) return
+  const scale = props.parts / persons.value
+  const touched = new Set<string>()
+  const mealLines = sourceLines.value.flatMap(({ line, idx }) => {
+    const baseId = lineBaseId(line)
+    if (!baseId) return []
+    const swap = savableIdxs.value.has(idx) ? swapOf(line, idx) : null
+    if (swap) {
+      const replacementId = baseIdOfKey(swap.replacement.id)!
+      touched.add(baseId).add(replacementId)
+      return [{ baseId: replacementId, grams: roundKitchenGrams(swap.grams * scale) }]
+    }
+    const { grams, complete } = linesGrams([line], props.ingredientsById)
+    return [{ baseId, grams: complete ? grams * scale : null }]
+  })
+  const next = adjustmentsAfterBaseSwaps(recipe, props.parts, adjustments.value, mealLines, touched, props.ingredientsById)
+  if (!next) {
+    toast.add({ title: 'Bases non enregistrées', description: 'Le poids d\'une des bases est inconnu : vérifie ses portions.', color: 'error' })
+    return
+  }
+  // Les autres variantes de la fiche restent, sauf sur une base ajoutée au repas, dont la place peut changer.
+  const recipeLineCount = recipe.ingredients?.length ?? 0
+  keptSwaps = Object.fromEntries(Object.entries(swaps.value).filter(([idx]) => !savableIdxs.value.has(Number(idx)) && Number(idx) < recipeLineCount))
+  isSavingBases.value = true
+  try {
+    await props.saveBases(next)
+    await nextTick()
+  } finally {
+    keptSwaps = null
+    isSavingBases.value = false
+  }
+}
+
 /** Ligne dont on choisit le remplaçant. */
 const swapIdx = ref<number | null>(null)
 const swapOpen = ref(false)
@@ -363,6 +437,9 @@ let longPressed = false
 
 const canSwapBase = (line: SheetLine) => !!line.base && !!line.swappable
 const hasSwappableBase = computed(() => lines.value.some(canSwapBase))
+const hasLineButtons = (line: SheetLine) => !!line.original || (canSwapBase(line) && !isTouch.value)
+/** Une ligne de base a des boutons : les autres lignes de base gardent leur place, pour que les chevrons s'alignent. */
+const reservesLineButtons = computed(() => lines.value.some(line => line.base && hasLineButtons(line)))
 
 const cancelPress = () => {
   clearTimeout(pressTimer)
@@ -727,7 +804,7 @@ const editRecipe = async () => {
                 v-if="line.base || line.planned !== undefined"
                 type="button"
                 class="group relative flex min-w-0 flex-1 select-none flex-col gap-0.5 overflow-hidden [-webkit-touch-callout:none] px-3 py-2.5 text-start transition-colors hover:bg-accented/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-                :aria-label="`Ouvrir la base ${line.label}, ${line.quantityLabel}${line.planned ? `, prévu ${line.planned}` : line.planned === null ? ', ajoutée au repas' : ''}${line.original ? `, à la place de ${line.original.label}` : ''}`"
+                :aria-label="`Ouvrir la base ${line.label}, ${line.quantityLabel}${line.planned ? `, prévu ${line.planned}` : line.insteadOf ? `, à la place de ${line.insteadOf}` : line.planned === null ? ', ajoutée au repas' : ''}${line.original ? `, à la place de ${line.original.label}` : ''}`"
                 :disabled="!line.base"
                 @pointerdown="canSwapBase(line) && onLinePointerDown($event, line.idx)"
                 @pointermove="onLinePointerMove"
@@ -764,7 +841,8 @@ const editRecipe = async () => {
                   </span>
                   <MacroDeltaLabels :delta="line.original.delta" class="shrink-0" />
                 </span>
-                <span v-if="line.planned !== undefined" class="relative ps-5 text-xs tabular-nums text-dimmed">
+                <span v-if="line.insteadOf" class="relative truncate text-xs tabular-nums text-dimmed line-through">{{ line.insteadOf }}</span>
+                <span v-else-if="line.planned !== undefined" class="relative ps-5 text-xs tabular-nums text-dimmed">
                   {{ line.planned ? `Ajustée sur ce repas · la recette prévoit ${line.planned}` : 'Ajoutée à ce repas' }}
                 </span>
               </button>
@@ -807,14 +885,14 @@ const editRecipe = async () => {
                   <MacroDeltaLabels :delta="line.original.delta" class="shrink-0" />
                 </span>
               </button>
-              <!-- Les deux boutons ensemble s'empilent, plus petits : revenir à l'original tombe en face de l'original barré. -->
-              <div v-if="line.original || (canSwapBase(line) && !isTouch)" class="me-1 flex shrink-0 flex-col items-center justify-center">
+              <!-- Remplacer reste en face du nom, au même endroit sur chaque ligne ; revenir à l'original se place dessous, en face de l'original barré. -->
+              <div v-if="hasLineButtons(line) || (line.base && reservesLineButtons)" class="me-1 flex w-6 shrink-0 flex-col items-center" :class="canSwapBase(line) && !isTouch ? 'pt-2' : 'justify-center'">
                 <UButton
                   v-if="canSwapBase(line) && !isTouch"
                   icon="i-lucide-arrow-left-right"
                   color="neutral"
                   variant="ghost"
-                  :size="canSwapBase(line) && !isTouch && line.original ? 'xs' : 'sm'"
+                  size="xs"
                   :aria-label="`Remplacer ${line.label}`"
                   :title="`Remplacer ${line.label}`"
                   aria-haspopup="dialog"
@@ -826,7 +904,7 @@ const editRecipe = async () => {
                   icon="i-lucide-undo-2"
                   color="neutral"
                   variant="ghost"
-                  :size="canSwapBase(line) && !isTouch && line.original ? 'xs' : 'sm'"
+                  size="xs"
                   :aria-label="`Revenir à ${line.original.label}`"
                   :title="`Revenir à ${line.original.label}`"
                   class="shrink-0"
@@ -839,6 +917,20 @@ const editRecipe = async () => {
             <UIcon name="i-lucide-circle-slash" class="size-3.5 shrink-0" />
             Aucun ingrédient
           </p>
+          <!-- Fiche ouverte depuis un repas : une base remplacée par une autre peut y être enregistrée. -->
+          <div v-if="savableIdxs.size && parts" class="mt-3 flex flex-col items-start gap-1.5">
+            <UButton
+              icon="i-lucide-save"
+              label="Enregistrer sur ce repas"
+              variant="soft"
+              :loading="isSavingBases"
+              @click="saveBaseSwaps"
+            />
+            <p class="text-xs text-dimmed">
+              Change {{ savableIdxs.size > 1 ? 'les bases' : 'la base' }} de ce repas seulement ({{ formatParts(parts) }}), pas la recette.
+              <template v-if="hasUnsavableSwaps">Les remplacements qui touchent un ingrédient ne sont pas enregistrés.</template>
+            </p>
+          </div>
         </div>
 
         <!-- Instructions -->

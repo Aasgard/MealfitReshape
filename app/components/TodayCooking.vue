@@ -82,10 +82,6 @@ const gapLabel = (recipe: TodayCookingRecipe) => {
     </p>
 
     <template v-else>
-      <p v-if="!pending.length" class="flex items-center gap-2 p-4 text-sm font-medium text-primary">
-        <UIcon name="i-lucide-check" class="size-4 shrink-0" aria-hidden="true" />
-        Tout est cuisiné
-      </p>
       <template v-for="section in sections" :key="section.key">
         <TransitionGroup
           :id="section.key === 'done' ? doneListId : undefined"
@@ -204,18 +200,24 @@ const gapLabel = (recipe: TodayCookingRecipe) => {
             </p>
           </li>
         </TransitionGroup>
+        <!-- Plus rien à cuisiner : « Tout est cuisiné » prend la place de « Déjà cuisiné » et déplie la même liste. -->
         <button
           v-if="section.key === 'pending' && done.length"
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2 border-t border-default px-4 py-2.5 text-start text-xs text-muted transition-colors hover:bg-elevated/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+          class="flex w-full cursor-pointer items-center gap-2 px-4 text-start transition-colors hover:bg-elevated/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+          :class="pending.length ? 'border-t border-default py-2.5 text-xs text-muted' : 'py-4 text-sm font-medium text-primary'"
           :aria-expanded="doneOpen"
           :aria-controls="doneOpen ? doneListId : undefined"
           @click="doneOpen = !doneOpen"
         >
-          <span class="flex-1">Déjà cuisiné <span class="tabular-nums">({{ done.length }})</span></span>
+          <span v-if="pending.length" class="flex-1">Déjà cuisiné <span class="tabular-nums">({{ done.length }})</span></span>
+          <template v-else>
+            <UIcon name="i-lucide-check" class="size-4 shrink-0" aria-hidden="true" />
+            <span class="flex-1">Tout est cuisiné</span>
+          </template>
           <UIcon
             name="i-lucide-chevron-down"
-            class="size-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none"
+            class="size-4 shrink-0 text-muted transition-transform duration-200 motion-reduce:transition-none"
             :class="doneOpen && 'rotate-180'"
           />
         </button>
